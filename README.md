@@ -1,129 +1,435 @@
 
 # Hermes
 
-Hermes is a local research assistant designed to turn a question about stocks or crypto into a sourced Markdown report and a watchlist you approve. It does not place trades.
+**A local-first AI research agent for cryptocurrencies and public equities.**
 
-[![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)](docs/tech-stack.md)
-[![LangGraph StateGraph](https://img.shields.io/badge/LangGraph-StateGraph-1C3C3C?logo=langgraph&logoColor=white)](docs/graph.md)
-[![MCP via FastMCP](https://img.shields.io/badge/MCP-FastMCP-4B5563?logo=modelcontextprotocol&logoColor=white)](docs/mcp.md)
-[![xAI Grok](https://img.shields.io/badge/xAI-Grok-18181B)](docs/stack-rationale.md#why-xai-grok)
-[![SQLite](https://img.shields.io/badge/SQLite-003B57?logo=sqlite&logoColor=white)](docs/data.md)
+Hermes turns natural-language research goals into structured, source-backed investment research, actionable watchlist candidates, and Markdown reports — with explicit human approval before any persistent write.
 
-<img width="1888" height="875" alt="hermes done" src="https://github.com/user-attachments/assets/d0d2da8c-3072-4b3a-a160-14442e1ec397" />
-<img width="1905" height="912" alt="hermes approval 3" src="https://github.com/user-attachments/assets/df68c40b-57a0-4c07-95bf-e3cfecc58502" />
-<img width="1877" height="913" alt="hermes approval 2" src="https://github.com/user-attachments/assets/dfb3d1e5-3e63-4f05-a00a-c477526f2f4a" />
-<img width="1894" height="769" alt="hermes approval" src="https://github.com/user-attachments/assets/85a8a73d-086a-4d93-a6dd-b808c4166bf7" />
-<img width="1917" height="833" alt="hermes analysis" src="https://github.com/user-attachments/assets/a28b4606-f15e-4d95-8f52-9eef2a5f0ab7" />
-<img width="1898" height="800" alt="hermes_research" src="https://github.com/user-attachments/assets/def83ae5-b06a-4ad6-9dfd-1b9556526055" />
-<img width="1906" height="685" alt="hermes planning" src="https://github.com/user-attachments/assets/45d6930b-a7a8-4199-9461-07e73aa751dd" />
-<img width="1894" height="906" alt="hermes_detail" src="https://github.com/user-attachments/assets/c57e2b8c-2777-4fb9-847a-a266f833a539" />
+Built with Python, LangGraph, Model Context Protocol (MCP), SQLite, and xAI Grok.
 
-Try the [live NVDA demo](#live-nvda-demo) to save a watchlist entry and generate a report, or run the [evaluation suite](#live-evaluation) with temporary storage.
+**This is an engineering project focused on reliable agent orchestration, controlled tool access, durable execution, and testable AI workflows — not just prompting an LLM.**
 
-[Architecture](docs/architecture.md) · [Stack decisions](docs/stack-rationale.md) · [Evaluation](docs/evaluation.md) · [Roadmap](docs/roadmap.md)
+![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
+![LangGraph](https://img.shields.io/badge/Orchestration-LangGraph-1C3C3C)
+![MCP](https://img.shields.io/badge/Tools-MCP-4B5563)
+![SQLite](https://img.shields.io/badge/Storage-SQLite-003B57?logo=sqlite&logoColor=white)
+![React](https://img.shields.io/badge/UI-React-61DAFB?logo=react&logoColor=black)
+![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white)
 
-## Install
+---
 
-With [uv](https://docs.astral.sh/uv/) and Python 3.12, run from the repository root:
+## At a glance
 
-```powershell
+| | |
+|---|---|
+| **Application** | Local-first financial research assistant |
+| **Asset classes** | Cryptocurrencies and public equities |
+| **Orchestration** | Explicit LangGraph StateGraph |
+| **Agent architecture** | Planner → Researcher → Analyst → Actor |
+| **Tool integration** | MCP client with separate read/write permissions |
+| **LLM** | xAI Grok through LangChain |
+| **Persistence** | SQLite, durable graph checkpoints, write receipts |
+| **Interfaces** | Python CLI and local React web UI |
+| **Testing** | pytest, mocked integrations, golden-task evaluations |
+| **Execution model** | Human-approved writes, resumable runs |
+| **Deployment** | Local machine; no hosted service required |
+
+## What it does
+
+Give Hermes a research objective in natural language:
+
+> Compare Bitcoin and Ethereum for the next week. Explain the risks and save the ones worth watching.
+
+Hermes decomposes the objective into research steps, retrieves relevant market data, evaluates the evidence, and proposes actions.
+
+A completed research run can produce:
+
+- A structured research plan and execution trace.
+- Source-attributed research notes.
+- An analysis with explicit evidence gaps and risks.
+- Per-asset watch/pass assessments.
+- Watchlist candidates with a thesis, risks, entry criteria, and conditions that would invalidate the thesis.
+- A Markdown research report.
+- Watchlist entries, but only after approval.
+
+Hermes does **not** execute trades, connect to exchanges, or manage portfolios. It is a research and decision-support tool.
+
+## Screenshots
+
+### Operator interface
+
+The UI includes a run detail view and a board for following queued and active runs, with Normal and Admin modes.
+
+![Hermes run detail](https://github.com/user-attachments/assets/c57e2b8c-2777-4fb9-847a-a266f833a539)
+
+### Research execution
+
+The individual agent stages and their progress are observable rather than hidden behind a single opaque agent call.
+
+![Hermes planning](https://github.com/user-attachments/assets/45d6930b-a7a8-4199-9461-07e73aa751dd)
+![Hermes research](https://github.com/user-attachments/assets/def83ae5-b06a-4ad6-9dfd-1b9556526055)
+
+### Inspecting the analysis
+
+Research results distinguish sourced information, analysis, risks, and outstanding data gaps.
+
+![Hermes analysis](https://github.com/user-attachments/assets/a28b4606-f15e-4d95-8f52-9eef2a5f0ab7)
+
+### Human-in-the-loop execution
+
+The Actor proposes persistent actions and pauses for explicit user approval. Watchlist updates, note saves, and Markdown exports are separate actions.
+
+![Hermes approval](https://github.com/user-attachments/assets/85a8a73d-086a-4d93-a6dd-b808c4166bf7)
+
+![Hermes approval detail](https://github.com/user-attachments/assets/dfb3d1e5-3e63-4f05-a00a-c477526f2f4a)
+
+![Hermes approval review](https://github.com/user-attachments/assets/df68c40b-57a0-4c07-95bf-e3cfecc58502)
+
+### Research runs and results
+
+The local operator interface provides visibility into research execution, results, and generated artifacts.
+
+![Hermes completed research run](https://github.com/user-attachments/assets/d0d2da8c-3072-4b3a-a160-14442e1ec397)
+
+---
+
+## How it works
+
+Hermes uses an explicitly defined LangGraph state graph with four specialized roles.
+
+| Agent | Responsibility | Tool access |
+|---|---|---|
+| **Planner** | Interprets the objective, checks scope, and creates a structured research plan. | None |
+| **Researcher** | Retrieves market data, searches sources, and builds structured research notes. | Read-only |
+| **Analyst** | Evaluates the collected evidence, identifies gaps, and produces asset assessments. | None |
+| **Actor** | Validates proposed actions, requests approval, and executes authorized writes. | Write-only |
+
+The graph controls execution and routing. The LLM produces structured plans and analysis, while Python owns validation, state transitions, permissions, and persistence.
+
+The Analyst can request additional research when evidence is insufficient. The graph routes execution back to the Researcher while respecting configured research and tool-call budgets.
+
+### Architecture
+
+```mermaid
+flowchart TD
+    U([User]) --> CLI[CLI]
+    U --> UI[React Operator UI]
+    CLI --> RUN[Shared Run Orchestrator]
+    UI --> API[Starlette API]
+    API --> RUN
+
+    RUN --> G[LangGraph StateGraph]
+
+    G --> P[Planner]
+    P -->|In scope| R[Researcher]
+    P -->|Out of scope| END([End])
+
+    R <--> M[MCP Read Tools]
+    R --> A[Analyst]
+    A -->|More evidence needed| R
+    A -->|Analysis complete| ACT[Actor]
+
+    ACT -->|Approval required| H{Human approval}
+    H -->|Reject| ACT
+    H -->|Approve| W[MCP Write Tools]
+    W --> END
+
+    G <--> CP[(SQLite Checkpoints)]
+    W --> DB[(SQLite Domain Database)]
+    RUN --> TRACE[Run Traces]
+    W --> MD[Markdown Exports]
+```
+
+The CLI and web interface use the same run orchestration layer. The UI does not implement a separate agent workflow.
+
+---
+
+## Engineering highlights
+
+### 1. Explicit orchestration instead of an opaque agent loop
+
+- Hand-written LangGraph `StateGraph`.
+- Typed state and Pydantic models for structured data.
+- Explicit conditional routing and bounded research loops.
+- Separate planner, researcher, analyst, and actor responsibilities.
+- Python-controlled execution rather than an LLM deciding every workflow transition.
+- Structured analysis with validation and deterministic projection of sourced facts.
+
+### 2. MCP-based tool architecture and permission boundaries
+
+Hermes uses one MCP client to connect to multiple independently launched MCP servers.
+
+- A read-only market server handles external research.
+- A local storage server handles watchlists, notes, and exports.
+- Optional SEC EDGAR and GitHub MCP servers provide additional research capabilities.
+- Discovered tools are filtered through explicit allowlists before reaching the graph.
+- The Researcher receives read tools; the Actor receives write tools.
+- Graph nodes cannot directly access SQLite, market APIs, or arbitrary filesystem paths.
+
+This separates research capabilities from persistent side effects and keeps tool access explicit.
+
+### 3. Durable execution and crash recovery
+
+Runs are checkpointed using LangGraph's SQLite checkpointer.
+
+Hermes also implements write receipts to handle interrupted operations safely:
+
+- Every persistent action has a stable action ID.
+- Database mutations and their receipts are committed in the same transaction.
+- Replaying an identical action returns its original result instead of applying the mutation again.
+- Reusing an action ID with different arguments is rejected.
+- Markdown exports use atomic publication and content comparison.
+- Interrupted runs can resume without repeating completed or rejected actions.
+
+An important design case is a process interruption after a database commit but before the tool response reaches the caller. Hermes can reconcile this uncertain outcome through the original action ID rather than blindly executing the write again.
+
+### 4. Human approval as part of the execution model
+
+Approval is implemented as a durable workflow state, not just a confirmation prompt.
+
+- Each proposed write is recorded and validated.
+- The graph pauses at an approval boundary.
+- The decision is associated with a specific action ID.
+- Rejected actions are not executed.
+- Resume continues from the checkpointed state.
+- Auto-approval is an explicit opt-in rather than the default.
+
+### 5. Testing and evaluation without relying on an LLM judge
+
+The test strategy separates deterministic correctness from live model behavior.
+
+**Offline tests**
+- Scripted/fake chat models for graph tests.
+- In-process FastMCP servers.
+- Mocked HTTP boundaries.
+- No API keys or external services required.
+- Tests for routing, permissions, validation, action ordering, and recovery.
+
+**Live evaluations**
+- Five golden research tasks covering crypto, equities, and out-of-scope requests.
+- Checks for expected tools, source identities, watchlist contents, forbidden writes, and Markdown exports.
+- Isolated temporary storage for each task.
+- Structured JSON evaluation reports.
+
+The default evaluation harness checks observable outcomes rather than asking another LLM to judge the answer.
+
+---
+
+## Technology stack
+
+| Area | Technologies |
+|---|---|
+| Language | Python 3.12 |
+| Package management | uv |
+| Agent orchestration | LangGraph |
+| LLM integration | LangChain, `langchain-xai`, xAI Grok |
+| Tool interoperability | Model Context Protocol, FastMCP |
+| Data validation | Pydantic, pydantic-settings |
+| CLI | Typer |
+| Backend API | Starlette, Uvicorn |
+| Frontend | React, TypeScript, Vite |
+| Persistence | SQLite, LangGraph SQLite checkpointer |
+| Crypto data | CoinGecko |
+| Equity data | Yahoo Finance via yfinance |
+| Web research | Tavily / DuckDuckGo |
+| Optional research | SEC EDGAR and GitHub MCP servers |
+| Testing | pytest, pytest-asyncio |
+| Code quality | Ruff, Pyright |
+
+Dependencies are declared in `pyproject.toml` and pinned through `uv.lock`.
+
+---
+
+## Getting started
+
+### Requirements
+
+- Python 3.12
+- [uv](https://docs.astral.sh/uv/)
+- Node.js 24 (for building the web UI)
+
+### Install
+
+Clone the repository and install dependencies:
+
+```bash
 uv sync --locked
+```
+
+Verify the CLI and run the offline test suite:
+
+```bash
 uv run hermes --help
 uv run pytest
 ```
 
-CLI help and offline tests need no `.env` or API keys.
+The CLI and offline tests do not require API keys or a `.env` file.
 
-## Local operator UI
+### Run the operator UI
 
-For live runs, set up `.env` as in the [NVDA demo](#live-nvda-demo). From the repository root, build the page with Node.js 24 and start the local server:
+Build the frontend:
 
-```powershell
+```bash
 npm --prefix web ci
 npm --prefix web run build
+```
+
+Configure the required environment variables in `.env` as described in `.env.example`, then start the server:
+
+```bash
 uv run hermes serve
 ```
 
-Open [127.0.0.1:8765](http://127.0.0.1:8765/) or the URL printed at startup. The page sets its own session cookie. Keep the printed API token private. Only the last command is needed on subsequent starts unless the web client changes.
+Open [http://127.0.0.1:8765](http://127.0.0.1:8765).
 
-Start a run in **Detail**, review each proposed write, and use **Board** to follow queued and active runs. The page defaults to a plain-language **Normal** view; switch to **Admin** for the technical run record. The page defaults to manual approval. The server uses the same data directory as the CLI. Stop it with Ctrl+C before using `hermes run` or `hermes resume` there. `hermes trace` and `hermes watchlist` remain available.
+The operator UI supports:
+- Starting research runs.
+- Monitoring execution progress.
+- Reviewing research results and generated reports.
+- Approving or rejecting proposed writes.
+- Resuming interrupted runs.
+- Switching between a plain-language Normal view and a technical Admin view.
 
-## Live NVDA demo
+The server binds to localhost and uses the same local data directory as the CLI.
 
-If you don't already have a `.env`, run `Copy-Item .env.example .env`. Set `XAI_API_KEY` and `HERMES_LLM_MODEL` in `.env` (tested with `grok-4.3`). **Grok calls are paid.** One research run can make several calls.
+---
 
-In a fresh PowerShell window at the repository root, use a separate data directory so the demo won't change your regular watchlist. These settings last until you close the window. The files persist.
+## Try a live research run
+
+Live research requires an xAI API key. Model calls are paid and a single run may make multiple calls.
+
+Copy the example environment file:
 
 ```powershell
-$env:HERMES_DATA_DIR = './data/demo/phase6'
+Copy-Item .env.example .env
+```
+
+Configure `XAI_API_KEY` and `HERMES_LLM_MODEL` in `.env`.
+
+For a reproducible NVDA example, open a fresh PowerShell window:
+
+```powershell
+$env:HERMES_DATA_DIR = './data/demo/phase7'
 $env:HERMES_LLM_REASONING_EFFORT = 'low'
 $env:HERMES_MODEL_TIMEOUT_SECONDS = '120'
+
 uv run hermes run "Research NVDA's company profile and quote. Save NVDA to my watchlist with entry criteria and risks." --thread nvda-demo
 ```
 
-Review `watchlist_add` and `export_markdown` separately. Enter `y` for each write you want to approve. After the run exits, check the saved row and open the report:
+Hermes will research NVDA and propose separate actions for the watchlist and Markdown export.
+
+Review each proposed write and approve or reject it when prompted.
+
+Inspect the result:
 
 ```powershell
 uv run hermes watchlist
-Get-Content .\data\demo\phase6\exports\nvda-demo.md
+Get-Content .\data\demo\phase7\exports\nvda-demo.md
 ```
 
-Redacted transcript from 2026-12-19. This run used `--yes` to approve all writes automatically. Logs, the absolute path prefix and most watchlist fields are omitted.
+The separate demo data directory keeps this example isolated from your regular watchlist.
+
+To resume an interrupted run:
+
+```powershell
+uv run hermes resume nvda-demo
+```
+
+---
+
+## Run the evaluation suite
+
+The repository includes five live golden tasks covering crypto research, equity research, watchlist actions, and scope enforcement.
+
+Run one task:
+
+```bash
+uv run hermes eval --limit 1
+```
+
+Run all five:
+
+```bash
+uv run hermes eval
+```
+
+Live evaluations require a configured xAI API key and incur model usage costs.
+
+Each task uses fresh temporary storage, so evaluation runs do not modify your regular watchlist.
+
+Reports are saved as JSON under:
 
 ```text
-Thread: nvda-demo (completed)
-Trace: data\demo\phase6\runs\nvda-demo.json
-Model: grok / grok-4.3
-Tokens: estimated prompt 3648, actual prompt 4454, completion 2423
-Export: …\data\demo\phase6\exports\nvda-demo.md
-
-PS> uv run hermes watchlist
-[
-  {
-    "asset_type": "equity",
-    "symbol": "NVDA",
-    …
-    "source_run_id": "nvda-demo",
-    …
-  }
-]
+data/evals/
 ```
 
-The `source_run_id` ties the row to the run. If no row appears, check `uv run hermes trace nvda-demo` for failed tools and the report for gaps or a `pass` verdict. A completed run doesn't guarantee a save.
+For the test and evaluation design, see [Evaluation](docs/evaluation.md).
 
-To resume an interrupted run, use `uv run hermes resume nvda-demo` with the same data directory. An approved write with an uncertain result retries under its original ID. For a new run, choose a new thread ID or omit `--thread` and use the printed export path.
+---
 
-## Live evaluation
+## Project structure
 
-`uv run hermes eval --limit 1` runs the Bitcoin and Ethereum task. Omit `--limit 1` to run all five tasks. The xAI API is paid: **one Grok run per golden task**, with multiple model calls possible per run.
+```text
+hermes/
+├── src/hermes/
+│   ├── graph/
+│   │   ├── nodes/
+│   │   │   ├── planner.py
+│   │   │   ├── researcher.py
+│   │   │   ├── analyst.py
+│   │   │   └── actor.py
+│   │   ├── builder.py
+│   │   ├── routing.py
+│   │   ├── state.py
+│   │   └── render.py
+│   ├── servers/
+│   │   ├── market.py
+│   │   └── local.py
+│   ├── domain/
+│   │   ├── db.py
+│   │   └── models.py
+│   ├── cli.py
+│   ├── api.py
+│   ├── runs.py
+│   ├── mcp_runtime.py
+│   ├── tracing.py
+│   └── config.py
+├── web/                  # React + TypeScript operator UI
+├── tests/                # Offline and integration tests
+├── evals/                # Golden tasks and evaluation harness
+├── docs/                 # Architecture and implementation specs
+├── pyproject.toml
+└── uv.lock
+```
 
-Each task auto-approves writes in a fresh temporary directory, leaving your watchlist untouched. Hermes prints the JSON report and saves it to `data/evals/<timestamp>.json`. A nonzero exit means a run or [required check](docs/evaluation.md#harness) failed.
+## Design philosophy
 
-## Example workflow
+A few principles guide the implementation:
 
-> Compare Bitcoin and Ethereum for the next week. Explain the risks and save the ones worth watching.
+- **Explicit over implicit:** Workflow transitions, permissions, and side effects are defined in code.
+- **LLMs propose; application code validates:** Model output is not treated as trusted application state.
+- **Read and write capabilities are separate:** Research agents cannot directly persist changes.
+- **Unknown is better than fabricated:** Missing or inconclusive evidence remains visible.
+- **Recovery is a first-class concern:** Interrupted operations must have defined, testable behavior.
+- **Test without external dependencies:** Core correctness should be verifiable without paid APIs or live model calls.
+- **Local-first by design:** Watchlists, checkpoints, traces, and exports stay on the user's machine.
 
-Hermes splits the request across four roles:
+## Documentation
 
-1. **Planner** lists the evidence needed for each coin.
-2. **Researcher** checks the existing watchlist and retrieves quotes and profiles from CoinGecko. A missing Ethereum quote stays visible even if Bitcoin's lookup succeeds.
-3. **Analyst** explains the risks, gives each asset a **watch** or **pass** verdict, and states what would change that verdict.
-4. **Actor** asks for approval before each save, then offers a Markdown report showing the evidence, gaps, and actions taken.
+For a deeper look at the implementation:
 
-## Engineering decisions
+| Document | Description |
+|---|---|
+| [Architecture](docs/architecture.md) | System architecture, processes, and trust boundaries |
+| [Graph](docs/graph.md) | Agent roles, state schema, routing, and approval flow |
+| [MCP](docs/mcp.md) | MCP servers, tool contracts, and permission boundaries |
+| [Data](docs/data.md) | SQLite schema, checkpoints, write receipts, and recovery |
+| [Tech stack](docs/tech-stack.md) | Dependency choices and architectural trade-offs |
+| [Evaluation](docs/evaluation.md) | Testing strategy and golden-task evaluations |
+| [Operator UI](docs/ui.md) | Frontend, API, and execution interface |
+| [Product scope](docs/product.md) | Product capabilities and explicit non-goals |
+| [Roadmap](docs/roadmap.md) | Development phases and milestones |
 
-- **Python controls the workflow.** A hand-written [LangGraph state graph](docs/graph.md) decides when to retry a lookup, request approval, or stop. Grok writes the analysis; Python copies snapshot figures directly from tool results.
-- **Research and writes stay separate.** One [Model Context Protocol (MCP) client](docs/mcp.md) connects to a read-only market server and a local storage server. The researcher cannot save data or choose file paths.
-- **An interrupted save can resume safely.** [SQLite checkpoints and write receipts](docs/data.md#write-recovery) let Hermes recover an approved save after a lost reply without applying the change twice.
-- **Tests check outcomes.** The [evaluation plan](docs/evaluation.md) combines offline tests using a scripted model with five live tasks that check asset identities, tool use, unwanted writes, and exports.
+---
 
-## Planned stack
-
-- **Runtime:** Python 3.12, uv, Pydantic, Typer CLI
-- **AI and tools:** LangGraph, LangChain, xAI Grok, FastMCP over standard input and output
-- **Data sources:** CoinGecko, Yahoo Finance via `yfinance`, Tavily or DuckDuckGo, optional SEC EDGAR and GitHub
-- **Storage and testing:** SQLite, pytest, Ruff, Pyright
-
-Watchlists, checkpoints, and exports stay on the user's machine. Live research requires internet access and a paid xAI API key.
-
-[Full documentation](docs/README.md) · [Product scope](docs/product.md) · [Package versions](docs/tech-stack.md) · [Implementation guide](AGENTS.md)
+**Hermes is a personal engineering project exploring what it takes to make AI agents predictable, observable, and safe to operate — from orchestration and tool permissions to durable state and recovery.**
