@@ -1,0 +1,188 @@
+# MCP tools
+
+Owner: server process model and tool contracts. Last updated: 2026-12-19.
+
+## Process model
+
+Hermes has one MCP client and several MCP servers. The client is `MCPAdapter` from `langchain.mcp`. `hermes.runs` builds one config whose `mcpServers` map has an entry per server, opens the adapter, and calls `list_tools()` once. That call talks to every server in the map. The runner holds the adapter context for the whole process. Phase 7 still uses one adapter; overlapping runs stay queued until OQ-10 is answered (`architecture.md`).
+
+Hermes owns two FastMCP apps. Each has a `main` that calls `mcp.run()`. Neither imports `hermes.graph`.
+
+| Module | Client entry | Permission |
+| --- | --- | --- |
+| `hermes.servers.market` | `market` | Read external data. No domain database and no export files. |
+| `hermes.servers.local` | `local` | Watchlist, notes, and exports under `HERMES_DATA_DIR`. No market HTTP and no `yfinance`. |
+
+```python
+[sys.executable, "-m", "hermes.servers.market"]
+[sys.executable, "-m", "hermes.servers.local"]
+```
+
+`mcp_runtime` filters the combined tool list before any node sees it. Owned names must match `READ_TOOLS` and `WRITE_TOOLS`. Upstream names must match the allowlist below. Every other name is dropped, including writes from GitHub or EDGAR. The researcher receives the kept read tools. The actor receives `WRITE_TOOLS` only.
+
+## Other people's servers
+
+These are optional entries in the same client config. They are not wrapped by a Hermes server.
+
+| Server | Client entry | Enabled when | Read tools the model may see |
+| --- | --- | --- | --- |
+| `@cyanheads/secedgar-mcp-server` via `npx` | `edgar` | `EDGAR_USER_AGENT` is `Hermes <email>` | Company search, filing search, one filing's text, a financial snapshot, insider Form 4 filings |
+| GitHub's official MCP server | `github` | `GITHUB_PERSONAL_ACCESS_TOKEN` is set | Public repository search, file contents, commits, and releases |
+
+The SEC requires that User-Agent on every request. No SEC account is required. Issues, pull requests, and any other GitHub write are dropped by the filter. EDGAR tools that query tables or run SQL are dropped too. CoinGecko's hosted MCP server is not in the config. Crypto tools on `market` are the crypto surface.
+
+Exact upstream tool strings are written into this table in Phase 4, after listing the installed server. Until then, tests with those entries omitted expect only the owned names. A test with a fake extra server that offers one allowed read and one write asserts that the filter keeps the read and drops the write. If an optional server fails to start, the run continues with the servers that did start, and the trace records the gap.
+
+## Classification
+
+`hermes.mcp_runtime` defines two frozensets:
+
+```python
+READ_TOOLS = frozenset({
+    "search_web",
+    "crypto_search",
+    "crypto_quote",
+    "crypto_profile",
+    "equity_quote",
+    "equity_profile",
+    "equity_snapshot",
+    "watchlist_list",
+})
+
+WRITE_TOOLS = frozenset({
+    "watchlist_add",
+    "note_save",
+    "export_markdown",
+})
+```
+
+A test starts `market` and `local` in-process, lists tools, and asserts that the discovered names equal `READ_TOOLS | WRITE_TOOLS` and that the two sets are disjoint. `market` exposes every read tool except `watchlist_list`. `local` exposes `watchlist_list` and `WRITE_TOOLS`. Adding a tool without updating both the set and this document fails that test.
+
+The researcher receives `READ_TOOLS` plus the upstream reads the filter kept. The actor receives `WRITE_TOOLS`. `watchlist_list` stays on the read side. Upstream tools are never given to the actor.
+
+## Result envelope
+
+Tools return this shape and catch upstream failures inside the tool. Reserve Python exceptions for bugs.
+
+```json
+{"ok": true, "data": {}}
+{"ok": false, "error": {"code": "not_found", "message": "..."}}
+```
+
+Error codes: `invalid_input`, `not_found`, `rate_limited`, `upstream`, `ticker_conflict` (local watchlist only).
+
+Truncate long text in the server. Search snippets are at most 500 characters. Coin descriptions stored in `data` are at most 1200 characters. Queries are at most 500 characters.
+
+## Market server
+
+Module `hermes.servers.market`. Read-only. A tool on this server that opens `hermes.db` or writes an export fails the server test.
+
+### `search_web`
+
+`search_web(query: str, max_results: int = 5) -> data`
+
+| Field | Type |
+| --- | --- |
+| `provider` | `"tavily"` or `"ddgs"` |
+| `results` | list of `{title, url, snippet}` |
+
+`max_results` is clamped to 1..8. Use Tavily when `TAVILY_API_KEY` is present, otherwise `ddgs`. `search_web` does not fetch arbitrary URLs.
+
+### Crypto tools
+
+CoinGecko. Cache identical GETs in memory for 60 seconds per process.
+
+`crypto_search(query: str) -> data.matches[]` with at most five `{coin_id, symbol, name}`.
+
+`crypto_quote(coin_id: str) -> data`
+
+| Field | Notes |
+| --- | --- |
+| `coin_id`, `symbol`, `name` | From the upstream payload |
+| `price_usd`, `market_cap`, `volume_24h` | Numbers or null |
+| `change_24h_pct`, `change_30d_pct` | Numbers or null |
+| `as_of` | ISO timestamp of the call |
+
+`crypto_profile(coin_id: str) -> data` with upstream `coin_id`, `symbol`, `name`, `categories`, `description`, `homepage`, `genesis_date`. Missing upstream fields are null. Keep request identifiers separate from returned identifiers. An asset response without a usable source key (`coin_id` or equity `symbol`) returns `upstream` instead of creating an anonymous source.
+
+Validate `coin_id` as `^[a-z0-9-]{1,80}$` before calling the network.
+
+### Equity tools
+
+`yfinance` is imported only for these tools.
+
+`equity_quote(symbol: str)`, `equity_profile(symbol: str)`, and `equity_snapshot(symbol: str)`. Validate symbols as `^[A-Z][A-Z0-9.-]{0,9}$` after uppercasing. Missing upstream fields are null. These tools do not invent prices, volume, insider trades, or earnings figures. Insider filings, when they are cited, come from the EDGAR server. Do not fill quote, profile, or snapshot fields from memory or from a search snippet inside these tools.
+
+`equity_quote(symbol: str) -> data`
+
+| Field | Notes |
+| --- | --- |
+| `symbol` | Uppercased |
+| `price` | Number or null |
+| `currency` | String or null |
+| `as_of` | ISO timestamp of the call |
+
+`equity_profile(symbol: str) -> data`
+
+| Field | Notes |
+| --- | --- |
+| `symbol` | Uppercased |
+| `sector` | String or null |
+| `industry` | String or null |
+| `summary` | What the company sells, truncated to 1200 characters, or null |
+
+Snapshot `data` fields, each nullable when `yfinance` omits it:
+
+- `symbol` (required source key), `short_name`, `currency`
+- `market_cap`, `average_volume`
+- `trailing_pe`, `forward_pe`
+- `revenue_growth`, `profit_margin`
+- `last_earnings_date`, `trailing_eps`, `forward_eps`
+- `as_of`
+
+`average_volume` is average share volume.
+
+## Local server
+
+Module `hermes.servers.local`. Uses `hermes.domain.db`. Creates tables on startup. Enables SQLite WAL mode. A tool on this server that calls CoinGecko, Tavily, DuckDuckGo, Yahoo, or `yfinance` fails the server test.
+
+`watchlist_list(limit: int = 20, keys=None) -> data` returns `items` with stored fields, newest update first, and `has_more`. Without keys clamp `limit` to 1..100 and flag omitted rows. With `keys`, accept 1..100 distinct `{asset_type, symbol}` pairs, uppercase symbols and return all exact matches regardless of `limit`, with `has_more=false`. Only a complete successful result establishes absence for covered keys.
+
+Every write takes `source_run_id` matching `^[A-Za-z0-9_-]{1,80}$` and `action_id` equal to that ID followed by `:` and the zero-based decimal action index. The actor supplies both, never the model. Apply [write recovery](data.md#write-recovery) before changing data.
+
+`watchlist_add(...)` upserts on `(asset_type, symbol)` and returns the stored row. In the same write transaction, reject a different crypto `coin_id` for an existing key with `ticker_conflict`, naming the symbol and both IDs. Leave the entire existing row untouched. Arguments in addition to the common IDs:
+
+| Field | Rule |
+| --- | --- |
+| `asset_type` | `crypto` or `equity` |
+| `symbol` | 1..20 characters, stored uppercased |
+| `name` | 1..120 characters |
+| `thesis`, `entry_criteria` | 1..2000 characters |
+| `flip_if` | 1..300 characters. The fact that would change a watch into a pass |
+| `coin_id` | Required for `crypto`. Matches `^[a-z0-9-]{1,80}$`. Omitted for `equity` |
+| `risks` | 1..8 strings, each 1..300 characters |
+| `confidence` | `low`, `medium`, or `high` |
+
+`note_save(title, body_markdown, tags, source_run_id, action_id)` inserts a note using `action_id` as the stored `idempotency_key`. `title` is 1..160 characters. `body_markdown` is at most 50_000 characters. `tags` holds at most 8 short strings.
+
+`export_markdown(title, body_markdown, source_run_id, action_id)` atomically publishes `exports/<source_run_id>.md` under `HERMES_DATA_DIR`. The tool has no path argument. Require the headings in `data.md`. Return the absolute `data.path` on first publication or identical replay. Never overwrite different content.
+
+## Server skeleton
+
+```python
+from fastmcp import FastMCP
+
+mcp = FastMCP("HermesMarket")
+
+@mcp.tool
+def search_web(query: str, max_results: int = 5) -> dict:
+    ...
+
+def main() -> None:
+    mcp.run()
+
+if __name__ == "__main__":
+    main()
+```
+
+Set MCP annotations `readOnlyHint` on read tools and `destructiveHint` on write tools when the installed FastMCP version supports them. Approval still follows the allowlist in `graph.md`.

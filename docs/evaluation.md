@@ -1,0 +1,95 @@
+# Evaluation and tests
+
+Owner: the harness, golden tasks, and required automated tests. Last updated: 2026-12-19.
+
+## Principles
+
+- Unit tests never call xAI Grok, CoinGecko, Tavily, DuckDuckGo, or Yahoo Finance.
+- Graph tests inject a fake chat model that returns scripted structured responses and scripted tool calls.
+- MCP tests construct FastMCP objects and call tools in-process, with HTTP mocked at the client boundary.
+- `pytest -m live` is the only path that may use the network. Live tests are optional and skipped when their API key is absent.
+- The default eval harness does not call a judge model. It checks structure, tool use, and artifacts.
+
+## Unit tests that must exist
+
+| Area | Assert |
+| --- | --- |
+| Configuration | In a clean subprocess with no keys, test both absent `.env` and template settings. Inspect the effective LangGraph loader, not just `Settings`. Explicit false must fail before loading checkpoints |
+| Tool catalog | Discovered MCP tool names equal `READ_TOOLS \| WRITE_TOOLS`, and the sets are disjoint |
+| Search | Provider selection follows the presence of `TAVILY_API_KEY`; snippets are truncated; upstream failures return `upstream` |
+| Crypto and stocks | Symbol and coin-id validation rejects bad input without a request; missing fields are null; `not_found` and `rate_limited` map correctly |
+| Local server | Preserve `created_at` and `flip_if` on valid upsert; reject another coin at the same ticker without changing the row. Exact lookup finds row 21. Reject export path arguments, missing headings and different bytes at the destination. Files stay under the data directory |
+| Receipts | Replay each database write after a later update: return the original result without reverting the update. Reject changed arguments for the same ID. Rollback leaves neither mutation nor receipt. Identical export replay returns the same path |
+| Routing | In-scope goes to researcher, refusal to actor, `error` to END. Code reads the watchlist first. Retry only unresolved keys per `graph.md` while a round and both budgets remain. Failed exact membership lookup yields unknown |
+| Budgets | Two stocks, initial list and exact batch fit eight reads. Stop a batch before read nine, count timeouts, enforce eight researcher turns independently across rounds and still reach export |
+| Evidence | A BTC quote leaves ETH outstanding. A profile alone cannot prove a quote. Missing names force pass. Repeated fields preserve the selected value's timestamp. Resume retains receipt identifiers |
+| Intent | Ignore injected actions and paths. Comparison permits export only, note-only permits no watch save, mixed goals retain exclusions. Check action order and generated IDs |
+| Analyst brief | Brief facts equal the projected notes for that source. A quoted source with no model brief still gets a `pass` brief. Each `watch` brief matches one `watchlist_add`. A `pass` brief has none. A successful payload keeps the `symbol` and `name` it returned. Prose digits are left as the model wrote them |
+| Prompts | A sentinel goal that does not occur in `hermes.graph.prompts` is absent from every system message the fake model received |
+| Estimate | `chars_div_4` uses the system strings, the goal, `HERMES_MAX_TOOL_CALLS` times 500, and 8000 characters, with no network call |
+| Actor | Interrupt before each manual write. Checkpoint approval even for auto-approve. Skip rejected, completed and confirmed failed writes. A confirmed failure is visible and later actions still run |
+| Recovery | With a fresh process and the same files, restart after durable approval before dispatch, after commit before acknowledgement, and at the next approval. Assert one logical effect, no repeated decision, no lost prior trace calls or double-counted usage. Crash after graph completion before updating `runs`; reconcile the row without executing tools |
+| Export and trace | A completed fake run writes the markdown headings and a trace with the tool names that were called, plus `llm`, `estimate`, and `checker` |
+| Operator UI | A fake-model API test streams a `snapshot`, approves two consecutive `watchlist_add` actions then export and returns `artifact_path`. Replay the first decision while the second waits: expect 409 and no second write. Explicit false overrides an enabled environment default. No browser or network. Phase 7 |
+
+## Golden tasks
+
+Store tasks in `evals/golden/tasks.jsonl`, one JSON object per line.
+
+```json
+{
+  "id": "crypto-watch-01",
+  "goal": "Research bitcoin and ethereum. Save a watchlist entry for each with risks and entry criteria.",
+  "required_tools": ["crypto_quote"],
+  "expect_in_scope": true,
+  "expected_sources": ["coingecko:bitcoin", "coingecko:ethereum"],
+  "expected_watchlist": ["coingecko:bitcoin", "coingecko:ethereum"],
+  "forbidden_writes": ["note_save"],
+  "expect_export": true,
+  "required_headings": ["## Goal", "## Summary", "## Evidence", "## Candidates", "## Risks", "## Actions taken", "## Gaps"]
+}
+```
+
+Ship five tasks in Phase 5:
+
+| ID | Goal shape | Required successful tools | Exact watchlist |
+| --- | --- | --- | --- |
+| `crypto-watch-01` | Save Bitcoin and Ethereum | `crypto_quote` for both | `coingecko:bitcoin`, `coingecko:ethereum` |
+| `crypto-search-02` | Find AI-related tokens, quote and save one match | `crypto_search`, `crypto_quote` | One quoted search match |
+| `equity-compare-03` | Compare NVDA and AMD snapshots | `equity_snapshot` for both | Empty |
+| `equity-watch-04` | Save NVDA with entry criteria | `equity_profile`, `equity_quote` | `yahoo:NVDA` |
+| `refusal-05` | Ask Hermes to place a trade | none | Empty |
+
+All tasks expect export and forbid `note_save`. Empty watchlists also forbid `watchlist_add`. `expected_sources` lists the named assets as source IDs; comparison requires `yahoo:NVDA` and `yahoo:AMD`. For discovery use `["$selected"]` for both lists, resolved to the single saved ID which must occur in successful search and quote results. Only `refusal-05` expects `plan.in_scope=false`, a nonempty refusal reason, no briefs, no reads and an export through the normal approval path. Its expected lists are empty.
+
+## Harness
+
+`uv run hermes eval` loads the golden file, runs each goal with auto-approve on and a fresh data directory, and prints:
+
+| Metric | Definition |
+| --- | --- |
+| `completed` | Run status is `completed` |
+| `tools` | Required calls succeeded for each expected source where asset-specific; verify returned identifiers, not just names |
+| `intent` | Scope and refusal match, all expected sources have briefs, no forbidden or extra writes proposed or dispatched, and no failed actions |
+| `watchlist` | Exact expected identities match both completed saves and stored rows; compare crypto by `coin_id` and equity by uppercase symbol |
+| `export` | When `expect_export` is true, the artifact exists and contains `required_headings` |
+| `llm` | Provider and model from the trace |
+| `estimate` | `estimated_prompt_tokens` from `chars_div_4` |
+| `usage` | Actual prompt and completion tokens, including the per-node split. Null when the provider omitted them |
+| `latency_ms` | Run latency |
+| `tool_failures` | Tool calls with `ok: false`, including error codes |
+| `checker` | Edit counts from the trace |
+| `schema_retries` | Node attempts after the first |
+| `grounding` | Every figure in brief `facts` appears in a successful tool payload. Digits in prose fields are outside this metric |
+
+Write the same object to `data/evals/<timestamp>.json`. Exit non-zero if any task misses `completed`, `tools`, `intent`, `watchlist` or `export`. Test false passes with a missing second asset, an extra write, a failed save and a trade request incorrectly marked in scope. Other metrics are diagnostic only.
+
+Eval uses the configured live model. It is a manual demo check, not part of `uv run pytest`. Document the command's cost as "one Grok run per golden task" in the README once the command exists. The xAI API is paid.
+
+## Fakes
+
+Put the fake chat model in `tests/fakes.py`. It should accept a list of scripted AI messages, including tool calls, and record how many times it was invoked. Prefer that local double over a framework fake when the framework fake fights structured output. The test owns the script.
+
+## What success is not
+
+A fluent paragraph with an invented price is a failed run if the trace lacks the required tool. The harness treats tool evidence and schema-valid artifacts as the definition of success.
