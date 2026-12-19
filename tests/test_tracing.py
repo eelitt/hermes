@@ -50,7 +50,8 @@ async def test_retry_and_resume(trace: Trace) -> None:
     restored = Trace.restore(trace.settings.model_copy(update={"llm_model": "changed"}), "test")
     assert restored.data["llm"]["model"] == "original"
     first, second = restored.data["nodes"]
-    assert first["attempt"] == 1 and first["schema_error"]
+    assert first["attempt"] == 1 and first["schema_error"] == "Invalid Plan: steps:missing"
+    assert second["schema_retry"] and "schema_retry" not in first
     assert second["attempt"] == 2 and not second["schema_error"]
     assert restored.data["usage"] == {"prompt_tokens": 20, "completion_tokens": 6}
     with restored.activate(), node("actor"):
@@ -121,6 +122,7 @@ async def test_research_and_checker(trace: Trace) -> None:
     assert [call["error_code"] for call in data["tool_calls"]] == ["timeout", None, "timeout"]
     assert all(call["research_round"] == 1 for call in data["tool_calls"])
     assert data["nodes"][0]["prompt_tokens"] == 20
+    assert data["nodes"][0]["usage_incomplete"] and data["nodes"][0]["error_code"] == "timeout"
     assert data["nodes"][1]["prompt_tokens"] is None
     assert data["checker"] == {
         "facts_filled": 1,

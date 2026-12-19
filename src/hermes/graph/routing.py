@@ -31,6 +31,22 @@ def outstanding(plan: Plan, notes: list[ResearchNote]) -> list[Key]:
     ]
 
 
+def research_complete(plan: Plan, notes: list[ResearchNote]) -> bool:
+    planned = [key for step in plan.steps for key in keys(step)]
+    latest = attempts(notes)
+    if not planned or any(latest.get(key) != "ok" for key in planned):
+        return False
+    # A search-only discovery plan still needs a quote before it can save a match.
+    if plan.save_requested and any(name == "crypto_search" for _, name, _ in planned):
+        matches = {n.metadata.get("coin_id") for n in notes if n.tool == "crypto_search"}
+        return any(
+            n.tool == "crypto_quote" and n.metadata.get("coin_id") in matches
+            for n in notes
+            if n.metadata.get("coin_id")
+        )
+    return True
+
+
 def can_retry(state: State, settings: Settings) -> bool:
     plan = state.get("plan")
     return bool(

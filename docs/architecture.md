@@ -91,8 +91,10 @@ Phase 7 only. Routes, cookies, and the snapshot are in `ui.md`.
 | Lock file | `{HERMES_DATA_DIR}/serve.lock` |
 | Lock body | `{"pid": 0, "host": "127.0.0.1", "port": 8765}` using the live pid, host, and port |
 | Queue | One executing run. Further starts wait. The waiting cap is 20, counted in `ui.md` |
-| Overlap | One `MCPAdapter` for the process. Do not run two graphs at once until OQ-10 is answered |
+| Overlap | Share one `MCPAdapter` across runs. Execute graphs one at a time. [OQ-10](archive/pre-implementation.md#resolved-questions) verified overlapping in-process reads only. |
 | Shutdown | Release the lock and close the `MCPAdapter` |
+
+The CLI holds a shared OS lock on `.runner.lock` alongside its per-thread lock. The server requires exclusive ownership before writing `serve.lock` and reconciling checkpoints. The OS releases ownership on process exit; the presence of `.runner.lock` alone does not block startup.
 
 A live pid in `serve.lock` means `hermes run` and `hermes resume` exit without opening `checkpoints.db`. `hermes trace` reads the trace file only and still runs. The message includes `host` and `port` from the lock. A lock whose pid is not running is deleted, and the new process continues.
 

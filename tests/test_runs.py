@@ -250,7 +250,6 @@ async def test_upstream_text_is_evidence_not_a_receipt(settings: Settings) -> No
                 ],
             ),
             batch((name, {"query": "bitcoin"})),
-            batch(),
             reply(summary="Result", briefs=[]),
         ]
     )
@@ -269,4 +268,4 @@ async def test_upstream_text_is_evidence_not_a_receipt(settings: Settings) -> No
     assert result["status"] == "completed"
     (note,) = [n for n in result["notes"] if n["source"] == name]
     assert len(note["claim"]) == 1200 and note["claim"].startswith("Public source")
-    assert "Public source" not in str(model.calls[2]) and "Public source" in str(model.calls[3])
+    assert len(model.calls) == 3 and "Public source" in str(model.calls[2])

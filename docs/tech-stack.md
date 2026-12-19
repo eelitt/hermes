@@ -104,3 +104,5 @@ Declare `fastmcp` directly even if `langchain[mcp]` already pulls it in. Server 
 | D23 | 2026-12-19 | Refine D16: count reads separately from researcher model turns (eight each by default). Key attempts by step, tool and requested asset so one quote cannot cover two assets. |
 | D24 | 2026-12-19 | Strengthen structural evaluation with asset identities, scope and forbidden writes. Counts alone can pass the wrong result. |
 | D25 | 2026-12-19 | Use an OS file lock per CLI thread to serialize decisions across processes. The OS releases it after a crash. Use FastMCP `ClientGroup` under one `MCPAdapter` to preserve server identity for tool filtering. |
+| D26 | 2026-12-19 | Coordinate CLI and serve startup with an OS lock in the data directory so reconciliation cannot take over an active CLI thread. Keep one executing graph per server. |
+| D27 | 2026-12-19 | Bundle Inter and Newsreader via `@fontsource-variable/inter` and `@fontsource-variable/newsreader` so the operator page makes no remote font requests. |

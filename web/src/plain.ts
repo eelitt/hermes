@@ -1,0 +1,131 @@
+import type { Progress, Proposal, Run } from './runs'
+
+export const friendly = {
+  queued: 'Waiting in line',
+  planning: 'Planning',
+  researching: 'Looking up prices',
+  analyzing: 'Writing the brief',
+  awaiting_approval: 'Needs your OK',
+  stopped: 'Paused',
+  done: 'Finished',
+  failed: "Couldn't finish",
+  cancelled: 'Cancelled',
+} as const
+
+const facts: Record<string, string> = {
+  price_usd: 'Price',
+  price: 'Price',
+  market_cap: 'Market cap',
+  volume_24h: '24-hour volume',
+  average_volume: 'Average volume',
+  change_24h_pct: '24-hour change',
+  change_30d_pct: '30-day change',
+  trailing_pe: 'P/E',
+  forward_pe: 'Forward P/E',
+  trailing_eps: 'Earnings per share',
+  forward_eps: 'Forward earnings',
+  revenue_growth: 'Revenue growth',
+  profit_margin: 'Profit margin',
+  sector: 'Sector',
+  industry: 'Industry',
+  currency: 'Currency',
+}
+
+const tools: Record<string, string> = {
+  watchlist_list: 'Checking your watchlist',
+  crypto_quote: 'Looking up the price',
+  crypto_profile: 'Reading the coin profile',
+  crypto_search: 'Searching for matching coins',
+  equity_quote: 'Looking up the stock price',
+  equity_profile: 'Reading the company profile',
+  equity_snapshot: 'Checking the latest snapshot',
+  search_web: 'Searching the web',
+  watchlist_add: 'Saving to your watchlist',
+  note_save: 'Saving a note',
+  export_markdown: 'Saving the report',
+}
+
+const nodes: Record<string, string> = {
+  planner: 'Planning the research',
+  researcher: 'Gathering market data',
+  analyst: 'Writing the brief',
+  actor: 'Preparing the next save',
+}
+
+export function factLabel(field: string) {
+  return facts[field] ?? field.replaceAll('_', ' ')
+}
+
+export function activity(progress: Progress | null, run: Run): string {
+  if (!progress) {
+    if (run.stage === 'queued') return 'Waiting for an earlier run to finish.'
+    if (run.stage === 'planning') return 'Working out what to look up.'
+    if (run.stage === 'researching') return 'Collecting prices and company details.'
+    if (run.stage === 'analyzing') return 'Putting the brief together.'
+    if (run.stage === 'awaiting_approval') return 'Waiting for you to approve or skip a save.'
+    return ''
+  }
+  if (progress.tool_name) {
+    const label = tools[progress.tool_name] ?? 'Looking something up'
+    if (progress.event === 'tool.finished' && progress.ok === false) return `${label} didn't work.`
+    return progress.event === 'tool.finished' ? `${label}.` : `${label}…`
+  }
+  if (progress.event.startsWith('llm.')) return progress.event.endsWith('finished') ? 'Finished thinking.' : 'Thinking…'
+  return nodes[progress.name ?? ''] ?? activity(null, run)
+}
+
+export function friendlyError(error: string | null, stage: Run['stage']) {
+  if (!error) return ''
+  if (stage === 'cancelled' || error === 'cancelled') return 'This run was cancelled.'
+  if (stage === 'stopped' || error.startsWith('Run stopped') || error.startsWith('Uncertain write')) {
+    return 'This run stopped. You can try again.'
+  }
+  return "This run couldn't finish."
+}
+
+export function approvalTitle(action: Proposal) {
+  const symbol = typeof action.arguments.symbol === 'string' ? action.arguments.symbol : ''
+  const name = typeof action.arguments.name === 'string' ? action.arguments.name : symbol
+  if (action.tool_name === 'watchlist_add') return `Save ${name || 'this asset'} to your watchlist?`
+  if (action.tool_name === 'note_save') return 'Save a note?'
+  if (action.tool_name === 'export_markdown') return 'Save the research report?'
+  return 'Approve this save?'
+}
+
+export function approvalFields(action: Proposal) {
+  const args = action.arguments
+  if (action.tool_name === 'export_markdown') {
+    const body = typeof args.body_markdown === 'string' ? args.body_markdown : ''
+    return [
+      ['Title', String(args.title ?? 'Research report')],
+      ['Report', body],
+    ] as const
+  }
+  const rows: [string, string][] = []
+  for (const [key, label] of [
+    ['name', 'Name'],
+    ['symbol', 'Ticker'],
+    ['asset_type', 'Type'],
+    ['thesis', 'Why watch'],
+    ['entry_criteria', 'When to buy'],
+    ['flip_if', 'What would change this'],
+    ['confidence', 'Confidence'],
+    ['title', 'Title'],
+    ['body_markdown', 'Note'],
+  ] as const) {
+    const value = args[key]
+    if (typeof value === 'string' && value) rows.push([label, value])
+  }
+  if (Array.isArray(args.risks) && args.risks.length) rows.push(['Risks', args.risks.map(String).join('\n')])
+  return rows
+}
+
+export function keyFacts(facts: { field: string; value: string }[]) {
+  const preferred = ['price_usd', 'price', 'market_cap', 'change_24h_pct', 'trailing_pe', 'sector']
+  const ranked = [...facts].sort((a, b) => {
+    const ai = preferred.indexOf(a.field)
+    const bi = preferred.indexOf(b.field)
+    return (ai < 0 ? 99 : ai) - (bi < 0 ? 99 : bi)
+  })
+  return ranked.slice(0, 5)
+}

@@ -24,7 +24,7 @@ from hermes.graph.state import (
     State,
     WatchCandidate,
 )
-from hermes.llm import structured
+from hermes.llm import structured, validation_code
 from hermes.tracing import checker_applied
 
 
@@ -51,28 +51,24 @@ def _fallback(source: str, tools: tuple[str, ...], present: set[str]) -> BriefPr
         flip_if="Unknown.",
         confidence="low",
         confidence_basis=basis,
+        thesis=None,
+        risks=[],
+        entry_criteria=None,
     )
 
 
-def _candidate(brief: AssetBrief, run_id: str, index: int) -> WatchAdd | None:
-    if brief.disposition != "watch":
-        return None
+def _candidate(brief: AssetBrief, run_id: str, index: int) -> WatchAdd:
     fields = brief.model_dump(include=set(WatchCandidate.model_fields))
     if brief.asset_type == "crypto":
         fields["coin_id"] = brief.source.partition(":")[2]
-    try:
-        return WatchAdd.model_validate(
-            {
-                **fields,
-                "source_run_id": run_id,
-                "action_id": f"{run_id}:{index}",
-            }
-        )
-    except ValidationError:
-        return None
+    return WatchAdd.model_validate(
+        {**fields, "source_run_id": run_id, "action_id": f"{run_id}:{index}"}
+    )
 
 
-def check(state: State, draft: Draft, settings: Settings, run_id: str) -> Analysis:
+def check(
+    state: State, draft: Draft, settings: Settings, run_id: str
+) -> tuple[Analysis, dict[str, str]]:
     plan = state["plan"]
     assert plan
     notes = state["notes"]
@@ -85,6 +81,7 @@ def check(state: State, draft: Draft, settings: Settings, run_id: str) -> Analys
     briefs: list[AssetBrief] = []
     candidates: list[WatchCandidate] = []
     actions: list[ProposedAction] = []
+    demotions = {}
     assets = identities(notes)
     order = dict.fromkeys([b.source for b in draft.briefs if b.source in assets] + list(assets))
     for source in order:
@@ -134,24 +131,37 @@ def check(state: State, draft: Draft, settings: Settings, run_id: str) -> Analys
             for b in choices
         ]
         selected = options[0]
-        if complete and plan.save_requested and tools[0] in present:
-            for option in options:
-                if watch := _candidate(option, run_id, len(actions)):
-                    selected = option
-                    args = watch.model_dump(exclude_none=True)
-                    candidates.append(WatchCandidate.model_validate(args))
-                    actions.append(
-                        ProposedAction(
-                            action_id=watch.action_id,
-                            tool_name="watchlist_add",
-                            arguments=args,
-                            reason=f"Watch {symbol}",
-                        )
-                    )
-                    break
-            else:
-                selected.disposition = "pass"
-        else:
+        for option in options:
+            if option.disposition != "watch":
+                continue
+            if not plan.save_requested:
+                demotions[source] = "missing_save_intent"
+                break
+            if not complete:
+                demotions[source] = "missing_identity"
+                break
+            if tools[0] not in present:
+                demotions[source] = "missing_quote"
+                break
+            try:
+                watch = _candidate(option, run_id, len(actions))
+            except ValidationError as exc:
+                demotions[source] = validation_code(exc)
+                continue
+            demotions.pop(source, None)
+            selected = option
+            args = watch.model_dump(exclude_none=True)
+            candidates.append(WatchCandidate.model_validate(args))
+            actions.append(
+                ProposedAction(
+                    action_id=watch.action_id,
+                    tool_name="watchlist_add",
+                    arguments=args,
+                    reason=f"Watch {symbol}",
+                )
+            )
+            break
+        if source in demotions:
             selected.disposition = "pass"
         if selected.disposition == "pass":
             selected.thesis = selected.entry_criteria = None
@@ -183,7 +193,7 @@ def check(state: State, draft: Draft, settings: Settings, run_id: str) -> Analys
                 )
             )
     actions.append(export_action(run_id, len(actions), draft.export_title))
-    return Analysis(
+    analysis = Analysis(
         summary=draft.summary,
         briefs=briefs,
         candidates=candidates,
@@ -191,6 +201,7 @@ def check(state: State, draft: Draft, settings: Settings, run_id: str) -> Analys
         needs_more_research=draft.needs_more_research and can_retry(state, settings),
         actions=actions,
     )
+    return analysis, demotions
 
 
 async def analyst(state: State, model: Any, settings: Settings, run_id: str) -> dict:
@@ -209,15 +220,13 @@ async def analyst(state: State, model: Any, settings: Settings, run_id: str) -> 
         )
     except ValueError as exc:
         return {"error": str(exc)}
-    analysis = check(state, draft, settings, run_id)
+    analysis, demotions = check(state, draft, settings, run_id)
     proposed = {b.source for b in draft.briefs}
-    watches = {b.source for b in draft.briefs if b.disposition == "watch"}
     checker_applied(
+        demotions=demotions,
         facts_filled=sum(len(b.facts) for b in analysis.briefs),
         briefs_added=sum(b.source not in proposed for b in analysis.briefs),
-        watches_demoted=sum(
-            b.source in watches and b.disposition == "pass" for b in analysis.briefs
-        ),
+        watches_demoted=len(demotions),
         export_inserted=True,
         needs_more_research_forced_false=(
             draft.needs_more_research and not analysis.needs_more_research

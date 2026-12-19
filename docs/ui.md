@@ -13,11 +13,11 @@ One user, one machine. The server binds the loopback address in `architecture.md
 | `detail` | Default. Goal box, run list, and the open run. |
 | `board` | Same runs in the columns below. |
 
-The goal box calls `POST /runs`. The detail view shows `plan.steps`, `research_rounds`, `notes` (`claim`, `source`, `kind`), `analysis` (`summary`, `briefs`, `gaps`, `candidates`), `llm`, estimate against `usage`, `checker`, `actions`, `pending_interrupt`, and the latest `progress` event until the next `snapshot`. Render each brief's facts, disposition, and `flip_if` as text. Board cards show status and goal. The page does not embed tool payloads and does not offer a log route.
+The goal box calls `POST /runs`. A header control switches **Normal** and **Admin**. The choice is stored in `localStorage` as `hermes.ui.mode` and defaults to Normal. Admin detail shows `plan.steps`, `research_rounds`, `notes` (`claim`, `source`, `kind`), `analysis` (`summary`, `briefs`, `gaps`, `candidates`), `llm`, estimate against `usage`, `checker`, `actions`, `pending_interrupt`, and the latest `progress` event until the next `snapshot`. Normal detail uses the same snapshot and progress stream, but shows plain-language status, activity, results, approvals and the report. It still shows the frozen approval arguments as readable fields. Render each brief's facts, disposition, and `flip_if` as text. Board cards show status, goal, and a progress bar for the current column. The page does not embed tool payloads and does not offer a log route.
 
 Render `goal`, notes, summaries, and export markdown as text. Do not parse them as HTML.
 
-Cards and list rows move only when a `snapshot` says so. The page does not drag a card to another column. A research retry sets `stage` back to `researching` and increments `research_rounds`.
+Cards and list rows move only when a `snapshot` says so. The page does not drag a card to another column. When a snapshot moves a board card to another column, the page animates that move. The bar fills from the current column only: queued stays low, planning and researching follow plan-step completion, analyzing waits for the analysis, awaiting approval follows settled writes, and done is full. Failed or cancelled cards keep the last fill. Honor `prefers-reduced-motion`. A research retry sets `stage` back to `researching` and increments `research_rounds`.
 
 | Control | Calls | Enabled when |
 | --- | --- | --- |
@@ -54,6 +54,7 @@ Derive `stage` from `runs.status`, the queue, and the checkpoint. Do not store `
 | Executing, next node `planner` | `planning` |
 | Executing, next node `researcher` | `researching` |
 | Executing, next node `analyst` | `analyzing` |
+| Executing, next node `actor` without a pending decision | `analyzing` until the action settles or interrupts |
 | `runs.status` is `interrupted` | `awaiting_approval` |
 | `runs.status` is `running`, no live task, checkpoint can continue, no pending interrupt | `stopped` |
 | `runs.status` is `completed` | `done` |
@@ -254,6 +255,7 @@ Error body:
 | Field | Type |
 | --- | --- |
 | `event` | `tool.started`, `tool.finished`, `llm.started`, `llm.finished`, `node.started`, `node.finished` |
+| `name` | string or omitted. Present on node events: `planner`, `researcher`, `analyst`, or `actor` |
 | `tool_name` | string or omitted. Present on tool events |
 | `step_id` | string or null |
 | `ok` | `true`, `false`, or null while the call is in flight |
@@ -262,6 +264,8 @@ Error body:
 | `prompt_tokens`, `completion_tokens` | integer or omitted. Present on `llm.finished` when the provider returned them |
 
 Payloads and prompt text stay off this stream. A model call in flight is visible before the next snapshot.
+
+Each connection starts with a snapshot and closes after a snapshot with null `queue_position` (paused, stopped or terminal). Reconnect after submitting a decision or resuming. The page refreshes the list every five seconds to pick up changes to other runs, or about once a second while any run is queued or executing so board progress can move.
 
 ```json
 {"event": "tool.finished", "tool_name": "crypto_quote", "step_id": "quotes", "ok": true, "duration_ms": 120}

@@ -5,8 +5,9 @@ import json
 import os
 import re
 import sqlite3
-from collections.abc import Callable, Iterator
-from contextlib import AsyncExitStack, contextmanager
+from collections.abc import AsyncIterator, Callable, Iterator
+from contextlib import AsyncExitStack, asynccontextmanager, contextmanager, nullcontext
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from time import perf_counter
@@ -61,8 +62,7 @@ def _alive(pid: int) -> bool:
     return True
 
 
-@contextmanager
-def _exclusive(root: Path, thread_id: str) -> Iterator[None]:
+def _check_server(root: Path) -> None:
     lock = root / "serve.lock"
     if lock.exists():
         try:
@@ -72,22 +72,56 @@ def _exclusive(root: Path, thread_id: str) -> Iterator[None]:
         except (KeyError, ValueError, TypeError) as exc:
             raise HermesError("Cannot verify serve.lock") from exc
         lock.unlink(missing_ok=True)
-    folder = root / "runs"
-    folder.mkdir(parents=True, exist_ok=True)
-    with (folder / f"{thread_id}.lock").open("a+b") as handle:
+
+
+@contextmanager
+def _lock(path: Path, message: str, *, shared: bool = False) -> Iterator[None]:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a+b") as handle:
         try:
             if os.name == "nt":
+                import ctypes
                 import msvcrt
+                from ctypes import wintypes
 
-                handle.seek(0)
-                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                # The CRT's LK_NBRLCK is exclusive too. LockFileEx supports shared CLI readers.
+                kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+                file = wintypes.HANDLE(msvcrt.get_osfhandle(handle.fileno()))
+                overlapped = (ctypes.c_size_t * 5)()
+                flags = 1 if shared else 3  # FAIL_IMMEDIATELY, optionally EXCLUSIVE_LOCK
+                if not kernel.LockFileEx(file, flags, 0, 1, 0, ctypes.byref(overlapped)):
+                    raise ctypes.WinError(ctypes.get_last_error())
             else:
                 import fcntl
 
-                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                mode = fcntl.LOCK_SH if shared else fcntl.LOCK_EX
+                fcntl.flock(handle, mode | fcntl.LOCK_NB)
         except OSError as exc:
-            raise HermesError(f"Thread {thread_id} is already running") from exc
+            raise HermesError(message) from exc
         yield
+
+
+@contextmanager
+def _exclusive(root: Path, thread_id: str) -> Iterator[None]:
+    _check_server(root)
+    with _lock(root / ".runner.lock", "Hermes server starting", shared=True):
+        _check_server(root)
+        with _lock(root / "runs" / f"{thread_id}.lock", f"Thread {thread_id} is already running"):
+            yield
+
+
+@contextmanager
+def serve_lock(settings: Settings) -> Iterator[None]:
+    root = settings.data_dir
+    with _lock(root / ".runner.lock", "Hermes is already running"):
+        _check_server(root)
+        lock = root / "serve.lock"
+        info = {"pid": os.getpid(), "host": settings.ui_host, "port": settings.ui_port}
+        lock.write_text(json.dumps(info), encoding="utf-8")
+        try:
+            yield
+        finally:
+            lock.unlink(missing_ok=True)
 
 
 def _start(root: Path, thread_id: str, goal: str | None) -> str:
@@ -163,6 +197,7 @@ def _reconcile(trace: Trace, snapshot: Any) -> dict | None:
     else:
         status = "completed"
     data.update(
+        next_node=snapshot.next[0] if snapshot.next else None,
         status=status,
         error=error,
         pending=pending,
@@ -184,6 +219,95 @@ def _decision(pending: dict, decision: dict) -> None:
         raise HermesError("Decision does not match the pending tool")
 
 
+async def _saver(stack: AsyncExitStack, root: Path) -> Any:
+    from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
+    from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
+
+    saver = await stack.enter_async_context(
+        AsyncSqliteSaver.from_conn_string(str(root / "checkpoints.db"))
+    )
+    saver.serde = JsonPlusSerializer(
+        allowed_msgpack_modules=(
+            state.Plan,
+            state.PlanStep,
+            state.ResearchNote,
+            state.SnapshotFact,
+            state.AssetBrief,
+            state.WatchCandidate,
+            state.ProposedAction,
+            state.Analysis,
+            state.ActionRecord,
+        )
+    )
+    return saver
+
+
+@dataclass
+class Session:
+    saver: Any
+    tools: list[BaseTool]
+    gaps: list[str]
+    history: dict[str, dict]
+
+
+@asynccontextmanager
+async def serving(settings: Settings, tools: list[BaseTool] | None) -> AsyncIterator[Session]:
+    load_settings()
+    root = settings.data_dir
+    with serve_lock(settings):
+        db.initialize(root)
+        async with AsyncExitStack() as stack:
+            saver = await _saver(stack, root)
+            inspector = build_graph([], saver, settings=settings)
+            with db.connect(root) as conn:
+                rows = conn.execute("SELECT * FROM runs ORDER BY created_at").fetchall()
+            history = {}
+            for row in rows:
+                key = row["id"]
+                validate_thread(key)
+                try:
+                    trace = Trace.restore(settings, key)
+                except FileNotFoundError:
+                    trace = Trace(settings, key, row["goal"], sorted(READ_TOOLS))
+                if row["status"] in ("running", "interrupted"):
+                    snapshot = await inspector.aget_state({"configurable": {"thread_id": key}})
+                    _reconcile(trace, snapshot)
+                    trace.save()
+                    _update_row(root, trace.data)
+                else:
+                    trace.data.update(status=row["status"], artifact_path=row["artifact_path"])
+                history[key] = trace.data
+            gaps = []
+            if tools is None:
+                tools, gaps = await stack.enter_async_context(open_tools(settings))
+            yield Session(saver, tools, gaps, history)
+
+
+def enqueue(settings: Settings, key: str, goal: str) -> dict:
+    validate_thread(key)
+    _start(settings.data_dir, key, goal)
+    return Trace(settings, key, goal, sorted(READ_TOOLS)).data
+
+
+def terminate(settings: Settings, data: dict, exc: BaseException | None = None) -> None:
+    try:
+        trace = Trace.restore(settings, data["id"])
+        data.update(trace.data)
+    except FileNotFoundError:
+        trace = Trace(settings, data["id"], data["goal"], [])
+    trace.data = data
+    error = str(exc) if isinstance(exc, HermesError) else f"Run failed: {type(exc).__name__}"
+    data.update(
+        status="failed" if exc else "cancelled",
+        error=error if exc else "cancelled",
+        pending=None,
+        next_node=None,
+        finished_at=datetime.now(UTC).isoformat(),
+    )
+    trace.save()
+    _update_row(settings.data_dir, data)
+
+
 async def run(
     settings: Settings,
     thread_id: str,
@@ -194,42 +318,30 @@ async def run(
     ask: Callable[[dict], bool] | None = None,
     model: Any = None,
     tools: list[BaseTool] | None = None,
+    session: Session | None = None,
+    progress: Callable[[dict], None] | None = None,
+    checkpointed: Callable[[dict], None] | None = None,
 ) -> dict:
     """Start with a goal, or resume from disk. Without a decision source, return at approval."""
     validate_thread(thread_id)
     load_settings()
-    from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
-    from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
     from langgraph.types import Command
 
     root = settings.data_dir
     config: RunnableConfig = {"configurable": {"thread_id": thread_id}, "recursion_limit": 64}
     started = perf_counter()
-    with _exclusive(root, thread_id):
+    with nullcontext() if session else _exclusive(root, thread_id):
         if goal is not None and decision is not None:
             raise HermesError("A new run has no pending approval")
         if goal is not None and model is None:
             if not settings.xai_api_key or not settings.llm_model:
                 raise HermesError("Missing XAI_API_KEY or HERMES_LLM_MODEL")
             model = get_chat_model(settings)
-        saved_goal = _start(root, thread_id, goal)
+        saved_goal = (
+            session.history[thread_id]["goal"] if session else _start(root, thread_id, goal)
+        )
         async with AsyncExitStack() as stack:
-            saver = await stack.enter_async_context(
-                AsyncSqliteSaver.from_conn_string(str(root / "checkpoints.db"))
-            )
-            saver.serde = JsonPlusSerializer(
-                allowed_msgpack_modules=(
-                    state.Plan,
-                    state.PlanStep,
-                    state.ResearchNote,
-                    state.SnapshotFact,
-                    state.AssetBrief,
-                    state.WatchCandidate,
-                    state.ProposedAction,
-                    state.Analysis,
-                    state.ActionRecord,
-                )
-            )
+            saver = session.saver if session else await _saver(stack, root)
             pending = None
             command: Any = None
             if goal is None:
@@ -254,7 +366,9 @@ async def run(
             else:
                 command = {"goal": goal, "auto_approve": yes or settings.auto_approve}
 
-            gaps = []
+            gaps = session.gaps if session else []
+            if session:
+                tools = session.tools
             if tools is None:
                 try:
                     tools, gaps = await stack.enter_async_context(open_tools(settings))
@@ -280,6 +394,7 @@ async def run(
                 trace.data.setdefault("server_gaps", []).extend(gaps)
             graph = build_graph(tools, saver, model=model, settings=settings)
             data = trace.data
+            trace.progress = progress
             with trace.activate():
                 while True:
                     if pending:
@@ -304,11 +419,19 @@ async def run(
                             command, config, stream_mode="checkpoints", durability="sync"
                         ):
                             _snapshot(trace, checkpoint["values"])
+                            if checkpoint["next"]:
+                                data["next_node"] = checkpoint["next"][0]
                             trace.save()
+                            if checkpointed:
+                                checkpointed(data)
                     except UncertainWrite as exc:
                         data["error"] = f"Uncertain write {exc}; resume this thread to retry"
                         break
                     except asyncio.CancelledError:
+                        if session:
+                            # The scheduler distinguishes user cancellation from shutdown.
+                            trace.save()
+                            raise
                         data.update(
                             status="cancelled",
                             error="cancelled",

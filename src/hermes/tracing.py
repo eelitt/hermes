@@ -3,7 +3,7 @@ import hashlib
 import json
 import logging
 import os
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import UTC, datetime
@@ -35,6 +35,8 @@ def _payload(value: Any) -> Any:
 
 
 class Trace:
+    progress: Callable[[dict], None] | None = None
+
     def __init__(self, settings: Settings, run_id: str, goal: str, reads: list[str]) -> None:
         self.settings = settings
         self.path = settings.data_dir / "runs" / f"{run_id}.json"
@@ -109,6 +111,26 @@ class Trace:
         with self.log.open("a", encoding="utf-8") as log:
             log.write(line + "\n")
         _logger.info(line)
+        if self.progress and event.startswith(("node.", "llm.", "tool.")):
+            finished = event.endswith(".finished")
+            code = fields.get("error_code")
+            update = {
+                "event": event,
+                "step_id": fields.get("step_id"),
+                "ok": fields.get("ok", True) if finished else None,
+            }
+            if event.startswith("tool."):
+                update["tool_name"] = fields["name"]
+            elif event.startswith("node."):
+                update["name"] = fields["name"]
+            if code:
+                update.update(ok=False, error_code=code)
+            if finished:
+                update["duration_ms"] = fields.get("duration_ms", fields.get("latency_ms"))
+                for key in _tokens:
+                    if fields.get(key) is not None:
+                        update[key] = fields[key]
+            self.progress(update)
 
     def _start(self, name: str) -> None:
         nodes = self.data["nodes"]
@@ -128,7 +150,12 @@ class Trace:
     def _finish(self) -> None:
         entry = self.data["nodes"][-1]
         entry["latency_ms"] = _elapsed(self._started)
-        self.event("node.finished", name=entry["name"], attempt=entry["attempt"])
+        self.event(
+            "node.finished",
+            name=entry["name"],
+            attempt=entry["attempt"],
+            latency_ms=entry["latency_ms"],
+        )
         self.save()
 
 
@@ -169,6 +196,8 @@ def llm_call(*, retry: bool = False) -> Iterator[dict]:
         trace._finish()
         trace._start(nodes[-1]["name"])
     entry = nodes[-1]
+    if retry:
+        entry["schema_retry"] = True
     fields = trace.data["llm"].copy()
     trace.event("llm.started", **fields)
     start = perf_counter()
@@ -178,6 +207,8 @@ def llm_call(*, retry: bool = False) -> Iterator[dict]:
         entry["error_code"] = fields["error_code"] = _error(exc)
         raise
     finally:
+        if any(fields.get(key) is None for key in _tokens):
+            entry["usage_incomplete"] = True
         if "schema_error" in fields:
             entry["schema_error"] = fields.pop("schema_error")
             fields["error_code"] = "schema"
@@ -227,7 +258,8 @@ def tool_call(
         trace.save()
 
 
-def checker_applied(**counts: int | bool) -> None:
+def checker_applied(*, demotions: dict[str, str], **counts: int | bool) -> None:
     if trace := _current.get():
+        trace.data["nodes"][-1]["watch_demotions"] = demotions
         trace.data["checker"] = counts
         trace.event("checker.applied", **counts)

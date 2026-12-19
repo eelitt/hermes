@@ -107,8 +107,7 @@ async def test_mixed_goal_in_process_servers(settings: Settings, tmp_path: Path)
     model = FakeChatModel(
         [
             plan(BTC, save_requested=True, note_requested=True, exclusions=["No trades"]),
-            batch(QUOTE, PROFILE),
-            batch(),
+            batch(QUOTE, QUOTE, ("watchlist_list", {"limit": 20}), PROFILE),
             draft(
                 PROSE | {"disposition": "pass"},
                 malicious,
@@ -157,7 +156,7 @@ async def test_mixed_goal_in_process_servers(settings: Settings, tmp_path: Path)
         (system,) = [m for m in messages if isinstance(m, SystemMessage)]
         assert GOAL not in str(system.content) and "PROFILE_SENTINEL" not in str(system.content)
         assert messages[1].content == GOAL
-    assert "PROFILE_SENTINEL" not in str(model.calls[2])
+    assert len(model.calls) == 3 and result["research_turns_used"] == 1
     assert "PROFILE_SENTINEL" in str(model.calls[-1]) and "attempt:" not in str(model.calls[-1])
     report = render_export("Test", GOAL, analysis, [])
     assert "Already watched: no" in report and "price_usd: 51 (coingecko:bitcoin)" in report
@@ -169,10 +168,12 @@ async def test_retry_keys_previous_receipts_and_timestamps(settings: Settings) -
         crypto_quote=[
             COIN | {"price_usd": 1, "as_of": "2025-01-01T00:00:00Z"},
             FAILED,
-            COIN | {"price_usd": 2},
             {"coin_id": "ethereum", "symbol": "ETH"},
         ],
-        crypto_profile=[COIN | {"description": "secret description"}, {"coin_id": "ethereum"}],
+        crypto_profile=[
+            COIN | {"description": "secret description", "price_usd": 2},
+            {"coin_id": "ethereum"},
+        ],
     )
     eth = ("crypto_quote", {"coin_id": "ethereum"})
     model = FakeChatModel(
@@ -182,12 +183,12 @@ async def test_retry_keys_previous_receipts_and_timestamps(settings: Settings) -
             batch(),
             draft(needs_more_research=True),
             batch(QUOTE, eth, ("crypto_profile", {"coin_id": "ethereum"})),
-            batch(),
             draft(PROSE, needs_more_research=True),
         ]
     )
     state = await reads.run(settings, model)
-    assert state["research_rounds"] == 2 and state["reads_used"] == 7
+    assert state["research_rounds"] == 2 and state["reads_used"] == 6
+    assert reads.calls.count(QUOTE) == 1
     assert [s.status for s in state["plan"].steps] == ["done"] * 3
     assert not outstanding(state["plan"], state["notes"])
     assert not state["analysis"].needs_more_research
@@ -221,7 +222,6 @@ async def test_read_budget_exact_lookup_and_disallowed_calls(settings: Settings)
         [
             plan(BTC, STOCK),
             batch(("note_save", {}), QUOTE, PROFILE, *calls, ("search_web", {"query": "AI"})),
-            batch(),
             draft(PROSE, PROSE | {"source": "yahoo:NVDA"}, note=NOTE),
         ]
     )
@@ -309,7 +309,7 @@ async def test_refusal_and_schema_retry(settings: Settings) -> None:
     assert "## Evidence\nNo orders" in action.arguments["body_markdown"]
     failure = await reads.run(settings, FakeChatModel([invalid, invalid]))
     assert failure["error"] and not failure["actions"]
-    failure = await reads.run(settings, FakeChatModel([plan(), batch(), reply(), reply()]))
+    failure = await reads.run(settings, FakeChatModel([plan(), reply(), reply()]))
     assert failure["error"] and failure["notes"] and not failure["actions"]
 
 
@@ -322,20 +322,27 @@ async def test_discovery_and_note_only(settings: Settings) -> None:
     prior = {"asset_type": "crypto", "symbol": "BTC", "coin_id": "bitcoin", "thesis": "Earlier"}
     reads = Reads(
         watchlist_list=[{"items": [prior], "has_more": False}],
-        crypto_search=[{"matches": [COIN]}],
+        crypto_search=[{"matches": []}, {"matches": [COIN]}],
         crypto_quote=[COIN],
         crypto_profile=[COIN | {"categories": ["Money", "Payments"]}],
     )
     model = FakeChatModel(
         [
             plan(discover, note_requested=True),
+            batch(
+                ("crypto_search", {"query": "bitcoin"}),
+                ("crypto_search", {"query": "bitcoin"}),
+            ),
             batch(("crypto_search", {"query": "btc"})),
             batch(QUOTE, PROFILE),
-            batch(),
             draft(PROSE, note=NOTE, needs_more_research=True),
         ]
     )
     result = await reads.run(settings, model)
+    assert [args["query"] for name, args in reads.calls if name == "crypto_search"] == [
+        "bitcoin",
+        "btc",
+    ]
     assert result["plan"].steps[1].asset == "bitcoin"
     assert not outstanding(result["plan"], result["notes"])
     analysis = result["analysis"]
@@ -344,8 +351,10 @@ async def test_discovery_and_note_only(settings: Settings) -> None:
     assert brief.already_watched and brief.prior_thesis == "Earlier"
     assert brief.facts[0].value == '"Money, Payments"'
     assert brief.disposition == "pass" and not brief.thesis
-    receipt = json.loads(str(model.calls[2][-1].content))["receipts"][-1]
-    assert json.loads(receipt)["items"] == [COIN]
+    empty = json.loads(json.loads(str(model.calls[2][-1].content))["receipts"][-1])
+    assert empty["query"] == "bitcoin" and empty["match_count"] == 0
+    receipt = json.loads(str(model.calls[3][-1].content))["receipts"][-1]
+    assert json.loads(receipt)["items"] == [COIN] and len(receipt) <= 500
 
 
 async def test_ambiguous_step_and_receipt_limits(settings: Settings) -> None:
@@ -379,6 +388,17 @@ async def test_ambiguous_step_and_receipt_limits(settings: Settings) -> None:
     assert str(model.calls[-1][-1].content).count("SNIP-") == 8
 
 
+async def test_missing_watch_risks_requires_schema_correction(settings: Settings) -> None:
+    reads = Reads(crypto_quote=[COIN], crypto_profile=[COIN])
+    incomplete = {k: v for k, v in PROSE.items() if k != "risks"}
+    model = FakeChatModel(
+        [plan(BTC, save_requested=True), batch(QUOTE, PROFILE), draft(incomplete), draft(PROSE)]
+    )
+    state = await reads.run(settings, model)
+    assert len(model.calls) == 4 and "risks" in str(model.calls[-1][-1].content)
+    assert state["analysis"].actions[0].arguments["risks"] == PROSE["risks"]
+
+
 async def test_returned_identity_and_invalid_writes(settings: Settings) -> None:
     reads = Reads(crypto_quote=[COIN], crypto_profile=[COIN])
     model = FakeChatModel(
@@ -388,7 +408,6 @@ async def test_returned_identity_and_invalid_writes(settings: Settings) -> None:
                 ("crypto_quote", {"coin_id": "ethereum"}),
                 ("crypto_profile", {"coin_id": "ethereum"}),
             ),
-            batch(),
             draft(PROSE | {"risks": []}, note=NOTE | {"tags": ["x"] * 9}),
         ]
     )

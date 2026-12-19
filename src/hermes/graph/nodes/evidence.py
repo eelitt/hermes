@@ -19,17 +19,19 @@ def gap(key: Key, code: str) -> ResearchNote:
     )
 
 
-def _receipt(tool: str, code: str, data: dict) -> str:
+def _receipt(tool: str, code: str, data: dict, args: dict) -> str:
     result: dict = {"tool": tool, "code": code}
     entries = []
     if tool == "crypto_search":
         entries = data.get("matches", [])
+        result["query"] = str(args.get("query", ""))[:60]
+        result["match_count"] = len(entries)
     elif tool == "search_web":
         entries = [{k: row.get(k) for k in ("title", "url")} for row in data.get("results", [])]
     elif tool in ASSET_TOOLS and code == "ok":
         result["id"] = data.get("coin_id" if tool in CRYPTO else "symbol")
         entries = [key for key, value in data.items() if value is not None]
-    compact = json.dumps(result)
+    compact = json.dumps(result, ensure_ascii=False)
     for i in range(len(entries)):
         candidate = json.dumps({**result, "items": entries[: i + 1]}, ensure_ascii=False)
         if len(candidate) > 500:
@@ -48,7 +50,7 @@ def project(key: Key, args: dict, envelope: dict) -> list[ResearchNote]:
         "tool": tool,
         "requested_asset": asset,
         "code": code,
-        "receipt": _receipt(tool, code, data),
+        "receipt": _receipt(tool, code, data, args),
     }
     if code != "ok":
         return [marker]

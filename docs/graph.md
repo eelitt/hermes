@@ -108,9 +108,9 @@ class AssetBrief(BaseModel):
     prior_thesis: str | None = None
     confidence: Literal["low", "medium", "high"]
     confidence_basis: str
-    thesis: str | None = None
-    risks: list[str] = []
-    entry_criteria: str | None = None
+    thesis: str | None
+    risks: list[str]
+    entry_criteria: str | None
 
 class WatchCandidate(BaseModel):
     asset_type: Literal["crypto", "equity"]
@@ -188,7 +188,9 @@ Loop:
 
 1. While both budgets remain, increment `research_turns_used` before invoking the model with the system prompt, goal, outstanding objectives and receipts. Count timeouts too. Emit `llm.started` and `llm.finished`.
 2. Process the returned batch in order, including on the eighth turn. Reject disallowed tools as gaps. Check remaining reads before **each** dispatch and increment `reads_used` once, including automatic watchlist reads, retries, errors and timeouts. Emit `tool.started` and `tool.finished`.
-3. Project the envelope and append the receipt. Stop requesting turns on no calls or either limit. Finish any needed exact watchlist check within the read limit. Report exhausted budgets and outstanding work as gaps; still proceed to analysis.
+3. Project the envelope and append the receipt. Stop requesting turns when all planned keys succeeded, a batch dispatches nothing, or either limit is reached. A discovery save still needs a quote for a returned search match even if only search was planned. Finish any needed exact watchlist check within the read limit. Report exhausted budgets and outstanding work as gaps; still proceed to analysis.
+
+Skip a previously successful request for the same step, tool and normalized arguments, including within a batch and across rounds. Keep a request fingerprint in successful marker metadata, not the model receipt. Normalize equity ticker case and default watchlist arguments. Different queries, exact membership keys and failed requests remain eligible. Skips consume no read budget.
 
 After the loop, emit `tool={name} code=not_called` once per outstanding planned key. This is a researcher gap, not a server error. A later attempt closes only that key's gap for routing, leaving its history intact.
 
@@ -196,7 +198,7 @@ A step with planned reads is `done` only when every planned key was attempted, o
 
 A later round starts a new message list with the system prompt, goal, plan, unresolved keys and stored compact receipts, never raw payloads.
 
-A receipt has `tool`, `ok` or the error code, and the identifiers the next call needs. For `crypto_search`, include `coin_id`, `symbol`, and `name`. For a quote, profile, or snapshot, include the source id and the field names. For `search_web`, include title and URL only. The receipt is at most 500 characters. Truncation drops whole trailing matches so an identifier is never cut in half. Snippet text and raw JSON stay out of the message list.
+A receipt has `tool`, `ok` or the error code, and the identifiers the next call needs. For `crypto_search`, include the first 60 query characters, match count, and each match's `coin_id`, `symbol`, and `name`. For a quote, profile, or snapshot, include the source id and the field names. For `search_web`, include title and URL only. The receipt is at most 500 characters. Truncation drops whole trailing matches so an identifier is never cut in half. Snippet text and raw JSON stay out of the message list.
 
 Model and tool calls use `HERMES_MODEL_TIMEOUT_SECONDS` and `HERMES_TOOL_TIMEOUT_SECONDS`. A timeout aborts the call, discards a late response, writes a gap note, and the loop continues until the budget ends. Cancel records the in-flight call as `cancelled` and stops the run. Cancel during approval does not execute the pending write.
 
@@ -229,7 +231,7 @@ The checker then runs in this node. It does not call the model.
 - For a quote, profile, or snapshot source that has notes and no surviving brief, add a `pass` brief with `confidence` `low`, `flip_if` `Unknown.`, and `confidence_basis` naming which of those notes exist.
 - Match uppercase symbol and type, plus coin ID for crypto. Set `already_watched` true and copy `prior_thesis` only for a match. Confirmed absence is false; a different coin at that ticker is false with a conflict gap. An unchecked key is null with a gap. Never copy another coin's thesis.
 - With no profile description or summary note, set `what_it_is` to `unknown`.
-- Demote to `pass` unless watchlist intent is present, a successful quote exists for this source (including crypto `coin_id` where applicable), and the candidate fields meet `watchlist_add` constraints. A profile or snapshot alone cannot replace a failed quote. Clear thesis, risks and entry criteria on demotion.
+- The draft must explicitly supply `thesis`, `risks` and `entry_criteria` even for passes. Missing fields use the existing schema correction attempt. Demote to `pass` unless watchlist intent is present, a successful quote exists for this source (including crypto `coin_id` where applicable), and the candidate fields meet `watchlist_add` constraints. A profile or snapshot alone cannot replace a failed quote. Clear thesis, risks and entry criteria on demotion.
 - Force `needs_more_research` false unless a round, a read and a researcher turn remain and at least one planned key is unattempted or its latest attempt returned `rate_limited`, `timeout`, `upstream` or `not_found`. A later success closes that key's retry condition.
 - The checker does not verify or remove digits in `summary`, `thesis`, `risks`, `entry_criteria`, `flip_if`, `what_it_is`, or `confidence_basis`.
 - Rebuild `candidates` from the surviving `watch` briefs on `asset_type`, `symbol`, `name`, `thesis`, `risks`, `entry_criteria`, `flip_if`, and `confidence`. A `pass` adds no candidate.

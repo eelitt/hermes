@@ -64,23 +64,24 @@ All tasks expect export and forbid `note_save`. Empty watchlists also forbid `wa
 
 ## Harness
 
-`uv run hermes eval` loads the golden file, runs each goal with auto-approve on and a fresh data directory, and prints:
+`uv run hermes eval` loads the golden file in order (`--limit N` selects the first N, minimum 1). Each goal runs with auto-approve on in a fresh temporary data directory that is removed after scoring. The command prints a JSON object keyed by task ID with these metrics:
 
 | Metric | Definition |
 | --- | --- |
 | `completed` | Run status is `completed` |
 | `tools` | Required calls succeeded for each expected source where asset-specific; verify returned identifiers, not just names |
+| `discovery` | For `$selected`, show `search_match_counts` per successful search, `quoted_sources` from successful quotes, `quoted_matches` (intersection of search and quote IDs) and `selected` (single completed crypto save or null). Without a selection `tools` still fails. Null on other tasks |
 | `intent` | Scope and refusal match, all expected sources have briefs, no forbidden or extra writes proposed or dispatched, and no failed actions |
 | `watchlist` | Exact expected identities match both completed saves and stored rows; compare crypto by `coin_id` and equity by uppercase symbol |
 | `export` | When `expect_export` is true, the artifact exists and contains `required_headings` |
 | `llm` | Provider and model from the trace |
 | `estimate` | `estimated_prompt_tokens` from `chars_div_4` |
-| `usage` | Actual prompt and completion tokens, including the per-node split. Null when the provider omitted them |
+| `usage` | Reported prompt and completion totals, null when absent. `incomplete` flags any model call with missing counts. `nodes` includes per-attempt usage, timing, timeout and validation codes, and analyst watch demotion reasons from the [trace](data.md#trace) |
 | `latency_ms` | Run latency |
 | `tool_failures` | Tool calls with `ok: false`, including error codes |
 | `checker` | Edit counts from the trace |
-| `schema_retries` | Node attempts after the first |
-| `grounding` | Every figure in brief `facts` appears in a successful tool payload. Digits in prose fields are outside this metric |
+| `schema_retries` | Count only explicit structured-output retries, excluding actor steps and ordinary research rounds |
+| `grounding` | Every figure in brief `facts` appears in a successful tool payload. Null when no facts exist. Digits in prose fields are outside this metric |
 
 Write the same object to `data/evals/<timestamp>.json`. Exit non-zero if any task misses `completed`, `tools`, `intent`, `watchlist` or `export`. Test false passes with a missing second asset, an extra write, a failed save and a trade request incorrectly marked in scope. Other metrics are diagnostic only.
 

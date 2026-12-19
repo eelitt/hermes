@@ -39,7 +39,6 @@ def scripted() -> FakeChatModel:
             batch(
                 ("crypto_quote", {"coin_id": "bitcoin"}), ("crypto_profile", {"coin_id": "bitcoin"})
             ),
-            batch(),
             reply(
                 summary="Sourced",
                 briefs=[

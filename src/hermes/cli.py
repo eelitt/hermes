@@ -83,6 +83,50 @@ def resume(
 
 
 @app.command()
+def eval(limit: Annotated[int | None, typer.Option(min=1)] = None) -> None:
+    """Run paid live evaluations, auto-approving writes in isolated directories."""
+    from evals.harness import REQUIRED, evaluate
+
+    try:
+        report = asyncio.run(evaluate(load_settings(), limit))
+    except (HermesError, OSError, sqlite3.Error, ValidationError) as exc:
+        typer.echo(
+            str(exc) if isinstance(exc, HermesError) else f"Evaluation error: {type(exc).__name__}",
+            err=True,
+        )
+        raise typer.Exit(1) from exc
+    typer.echo(json.dumps(report, indent=2))
+    if not all(result[key] for result in report.values() for key in REQUIRED):
+        raise typer.Exit(1)
+
+
+@app.command()
+def serve() -> None:
+    """Serve the local operator UI and run API."""
+    import secrets
+
+    import uvicorn
+
+    from hermes.api import address, create_app
+
+    settings = load_settings()
+    try:
+        host = address(settings)
+    except ValueError as exc:
+        raise typer.BadParameter("Use a loopback IP address and valid UI port") from exc
+    token = secrets.token_urlsafe(32)
+    typer.echo(f"Hermes: http://{host}\nOperator token: {token}")
+    uvicorn.run(
+        create_app(settings, token),
+        host=settings.ui_host,
+        port=settings.ui_port,
+        proxy_headers=False,
+        access_log=False,
+        timeout_graceful_shutdown=3,
+    )
+
+
+@app.command()
 def watchlist() -> None:
     """Show saved assets without starting the graph."""
     path = load_settings().data_dir / "hermes.db"

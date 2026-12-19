@@ -8,7 +8,7 @@ Hermes is a local research assistant designed to turn a question about stocks or
 [![xAI Grok](https://img.shields.io/badge/xAI-Grok-18181B)](docs/stack-rationale.md#why-xai-grok)
 [![SQLite](https://img.shields.io/badge/SQLite-003B57?logo=sqlite&logoColor=white)](docs/data.md)
 
-**Status: Specification.** The [research CLI](#install) is available for development. Live evaluation and demo verification are still ahead.
+Try the [live NVDA demo](#live-nvda-demo) to save a watchlist entry and generate a report, or run the [evaluation suite](#live-evaluation) with temporary storage.
 
 [Architecture](docs/architecture.md) · [Stack decisions](docs/stack-rationale.md) · [Evaluation](docs/evaluation.md) · [Roadmap](docs/roadmap.md)
 
@@ -17,28 +17,83 @@ Hermes is a local research assistant designed to turn a question about stocks or
 With [uv](https://docs.astral.sh/uv/) and Python 3.12, run from the repository root:
 
 ```powershell
-uv sync
+uv sync --locked
 uv run hermes --help
 uv run pytest
 ```
 
 CLI help and offline tests need no `.env` or API keys.
 
-For live research, copy `.env.example` to `.env` and set `XAI_API_KEY` and `HERMES_LLM_MODEL`. Grok requests are paid. Run from the same directory when resuming:
+## Local operator UI
+
+For live runs, set up `.env` as in the [NVDA demo](#live-nvda-demo). From the repository root, build the page with Node.js 24 and start the local server:
 
 ```powershell
-uv run hermes run "Compare Bitcoin and Ethereum for next week." --thread weekly
-uv run hermes trace weekly
-uv run hermes watchlist
+npm --prefix web ci
+npm --prefix web run build
+uv run hermes serve
 ```
 
-Each write prompts separately. If the process stops, use `uv run hermes resume weekly`. A previously approved write with an uncertain result retries under its original ID. `--yes` approves all remaining writes. Start a new run with a new thread ID, or omit `--thread` to generate one.
+Open [127.0.0.1:8765](http://127.0.0.1:8765/) or the URL printed at startup. The page sets its own session cookie. Keep the printed API token private. Only the last command is needed on subsequent starts unless the web client changes.
+
+Start a run in **Detail**, review each proposed write, and use **Board** to follow queued and active runs. The page defaults to a plain-language **Normal** view; switch to **Admin** for the technical run record. The page defaults to manual approval. The server uses the same data directory as the CLI. Stop it with Ctrl+C before using `hermes run` or `hermes resume` there. `hermes trace` and `hermes watchlist` remain available.
+
+## Live NVDA demo
+
+If you don't already have a `.env`, run `Copy-Item .env.example .env`. Set `XAI_API_KEY` and `HERMES_LLM_MODEL` in `.env` (tested with `grok-4.3`). **Grok calls are paid.** One research run can make several calls.
+
+In a fresh PowerShell window at the repository root, use a separate data directory so the demo won't change your regular watchlist. These settings last until you close the window. The files persist.
+
+```powershell
+$env:HERMES_DATA_DIR = './data/demo/phase6'
+$env:HERMES_LLM_REASONING_EFFORT = 'low'
+$env:HERMES_MODEL_TIMEOUT_SECONDS = '120'
+uv run hermes run "Research NVDA's company profile and quote. Save NVDA to my watchlist with entry criteria and risks." --thread nvda-demo
+```
+
+Review `watchlist_add` and `export_markdown` separately. Enter `y` for each write you want to approve. After the run exits, check the saved row and open the report:
+
+```powershell
+uv run hermes watchlist
+Get-Content .\data\demo\phase6\exports\nvda-demo.md
+```
+
+Redacted transcript from 2026-12-19. This run used `--yes` to approve all writes automatically. Logs, the absolute path prefix and most watchlist fields are omitted.
+
+```text
+Thread: nvda-demo (completed)
+Trace: data\demo\phase6\runs\nvda-demo.json
+Model: grok / grok-4.3
+Tokens: estimated prompt 3648, actual prompt 4454, completion 2423
+Export: …\data\demo\phase6\exports\nvda-demo.md
+
+PS> uv run hermes watchlist
+[
+  {
+    "asset_type": "equity",
+    "symbol": "NVDA",
+    …
+    "source_run_id": "nvda-demo",
+    …
+  }
+]
+```
+
+The `source_run_id` ties the row to the run. If no row appears, check `uv run hermes trace nvda-demo` for failed tools and the report for gaps or a `pass` verdict. A completed run doesn't guarantee a save.
+
+To resume an interrupted run, use `uv run hermes resume nvda-demo` with the same data directory. An approved write with an uncertain result retries under its original ID. For a new run, choose a new thread ID or omit `--thread` and use the printed export path.
+
+## Live evaluation
+
+`uv run hermes eval --limit 1` runs the Bitcoin and Ethereum task. Omit `--limit 1` to run all five tasks. The xAI API is paid: **one Grok run per golden task**, with multiple model calls possible per run.
+
+Each task auto-approves writes in a fresh temporary directory, leaving your watchlist untouched. Hermes prints the JSON report and saves it to `data/evals/<timestamp>.json`. A nonzero exit means a run or [required check](docs/evaluation.md#harness) failed.
 
 ## Example workflow
 
 > Compare Bitcoin and Ethereum for the next week. Explain the risks and save the ones worth watching.
 
-The planned workflow splits the request across four roles:
+Hermes splits the request across four roles:
 
 1. **Planner** lists the evidence needed for each coin.
 2. **Researcher** checks the existing watchlist and retrieves quotes and profiles from CoinGecko. A missing Ethereum quote stays visible even if Bitcoin's lookup succeeds.

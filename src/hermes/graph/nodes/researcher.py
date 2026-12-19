@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import json
 from copy import deepcopy
 from typing import Any
@@ -18,6 +19,7 @@ from hermes.graph.routing import (
     attempts,
     keys,
     outstanding,
+    research_complete,
 )
 from hermes.graph.state import Plan, ResearchNote, State
 from hermes.llm import record_usage
@@ -91,16 +93,33 @@ async def researcher(
     notes = previous.copy()
     used, turns = state["reads_used"], state["research_turns_used"]
     limit = settings.max_tool_calls
+    successful = {
+        n.metadata["request_id"] for n in notes if n.code == "ok" and "request_id" in n.metadata
+    }
 
     async def dispatch(key: Key, args: dict) -> None:
         nonlocal used
+        # Search terms and exact membership keys matter even when the plan key is identical.
+        normalized = args
+        if key[1] in EQUITY:
+            normalized = {**args, "symbol": key[2]}
+        elif key[1] == "watchlist_list":
+            normalized = {"limit": 20, "keys": None, **args}
+        request = json.dumps([key, normalized], sort_keys=True)
+        request_id = hashlib.sha256(request.encode()).hexdigest()
+        if request_id in successful:
+            return
         used += 1
         with tool_call(key[1], research_round=state["research_rounds"] + 1) as call:
             result = await _invoke(reads[key[1]], args, settings.tool_timeout_seconds)
             ok = bool(result.get("ok"))
             code = None if ok else (result.get("error") or {}).get("code") or "upstream"
             call.update(ok=ok, error_code=code, payload=result.get("data" if ok else "error"))
-        notes.extend(project(key, args, result))
+        projected = project(key, args, result)
+        if ok:
+            successful.add(request_id)
+            projected[0].metadata["request_id"] = request_id
+        notes.extend(projected)
 
     watch_step = next(
         (s.id for s in plan.steps if "watchlist_list" in s.tool_names),
@@ -114,6 +133,8 @@ async def researcher(
 
     bound = model.bind_tools([_schema(tool) for tool in reads.values()])
     while used < limit and turns < MAX_TURNS:
+        if research_complete(plan, notes):
+            break
         context = {
             "plan": plan.model_dump(),
             "outstanding": outstanding(plan, notes),
@@ -138,6 +159,7 @@ async def researcher(
             continue
         if not response.tool_calls:
             break
+        before = used
         for call in response.tool_calls:
             if used >= limit:
                 break
@@ -152,6 +174,8 @@ async def researcher(
                     continue
             key = _key(plan, name, args, notes)
             await dispatch(key, args)
+        if used == before:
+            break
 
     missing = []
     for item in identities(notes).values():

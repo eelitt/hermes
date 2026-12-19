@@ -100,9 +100,11 @@ class BriefProse(BaseModel):
     flip_if: str = Field(max_length=300)
     confidence: Confidence
     confidence_basis: str = Field(max_length=300)
-    thesis: str | None = None
-    risks: list[str] = []
-    entry_criteria: str | None = None
+    thesis: str | None = Field(description="Nonempty investment thesis for watch; null for pass.")
+    risks: list[str] = Field(description="For watch, list 1 to 8 concrete risks. For pass, use [].")
+    entry_criteria: str | None = Field(
+        description="Nonempty entry criteria for watch; null for pass."
+    )
 
 
 class Draft(BaseModel):

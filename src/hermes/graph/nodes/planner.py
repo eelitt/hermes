@@ -5,7 +5,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from hermes.graph import prompts
 from hermes.graph.routing import CRYPTO, EQUITY
 from hermes.graph.state import Analysis, Plan, ProposedAction, State
-from hermes.llm import structured
+from hermes.llm import PlanError, structured
 
 
 def export_action(run_id: str, index: int, title: str | None = None) -> ProposedAction:
@@ -26,18 +26,18 @@ async def planner(state: State, model: Any, reads: list[str], run_id: str) -> di
             return
         ids = {step.id for step in plan.steps}
         if len(ids) != len(plan.steps) or "unplanned" in ids:
-            raise ValueError("Use unique step IDs other than unplanned")
+            raise PlanError("step_ids", "Use unique step IDs other than unplanned")
         if sum("watchlist_list" in step.tool_names for step in plan.steps) != 1:
-            raise ValueError("Include one watchlist_list step")
+            raise PlanError("watchlist_step", "Include one watchlist_list step")
         for step in plan.steps:
             step.status = "pending"
             names = set(step.tool_names)
             if names.difference(reads):
-                raise ValueError("Plan contains a tool outside the read allowlist")
+                raise PlanError("tool_allowlist", "Plan contains a tool outside the read allowlist")
             if step.asset:
                 required = EQUITY if names.intersection(EQUITY) else CRYPTO
                 if not names.issuperset(required):
-                    raise ValueError(f"Named asset requires {required}")
+                    raise PlanError("asset_tools", f"Named asset requires {required}")
                 if required == EQUITY:
                     step.asset = step.asset.upper()
 

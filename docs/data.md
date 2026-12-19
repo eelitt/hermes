@@ -102,6 +102,8 @@ Use a strict `JsonPlusSerializer` with the graph payload classes explicitly allo
 
 `pending` holds the frozen interrupt or null. `server_gaps` lists optional servers that could not start. A write with no confirmed reply has `ok: null` and an error code such as `uncertain` or `timeout`. Its run stays `running` without a live task. On terminal recovery set `finished_at` from the checkpoint, even if the prior trace lacked it.
 
+Optional node diagnostics: `schema_retry: true` identifies a structured-output correction, not a normal graph revisit. `schema_error` records a constraint code or validation field and type without input values. `error_code` records model failures such as `timeout`; `usage_incomplete: true` means at least one model call lacked token counts. Analyst `watch_demotions` maps each demoted source to `missing_save_intent`, `missing_identity`, `missing_quote` or a validation field and error type. No raw model response is logged.
+
 ```json
 {
   "id": "thread-id",
