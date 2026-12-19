@@ -50,7 +50,7 @@ These stay out of the codebase until `roadmap.md` opens a phase for them:
 
 ## Scope gate
 
-The planner sets `in_scope` to true only when the goal can be satisfied with the tools in `mcp.md` and the actions allowed above. Mixed goals keep the in-scope part and record the rest as a gap. A goal that is entirely out of scope skips research and exports a short refusal note. `in_scope` is that planner flag. No code classifier inspects the goal text. `refusal-05` in `evaluation.md` is the live check that a trade request is marked out of scope.
+The planner sets `in_scope` to true only when the goal can be satisfied with the tools in `mcp.md` and the actions allowed above. Mixed goals keep the in-scope part and record the rest as a gap. A goal that is entirely out of scope skips research and ends with a short refusal. It does not export. `in_scope` is that planner flag. No code classifier inspects the goal text. `refusal-05` in `evaluation.md` is the live check that a trade request is marked out of scope.
 
 ## Quality bar
 

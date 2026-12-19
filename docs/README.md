@@ -19,7 +19,7 @@ Last updated: 2026-12-19.
 
 ## Optional background
 
-[Stack rationale](stack-rationale.md) explains tradeoffs in plain language. [History](archive/pre-implementation.md) records previous sessions and resolved questions. Neither overrides the specs. Skip both for routine implementation.
+[Stack rationale](stack-rationale.md) explains tradeoffs in plain language. [History](archive/pre-implementation.md) records previous sessions and resolved questions. [Future considerations](future-considerations.md) records scaling, authorization, and hosting options that are not yet in scope. None of these override the specs. Skip them for routine implementation.
 
 ## Maintenance
 

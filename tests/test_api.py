@@ -233,6 +233,23 @@ async def test_two_saves_stale_approval_and_export(settings: Settings) -> None:
             error(await c.get(f"{path}/export"), 400, "invalid_input")
 
 
+async def test_out_of_scope_finishes_without_export(settings: Settings) -> None:
+    run_id = uuid4().hex
+    path = f"/runs/{run_id}"
+    model = FakeChatModel([reply(in_scope=False, steps=[], refusal_reason="No trades")])
+    async with servers(settings) as tools, api(settings, tools, model) as c:
+        start = {"id": run_id, "goal": "Place a market order to buy NVDA.", "auto_approve": False}
+        assert (await c.post("/runs", json=start)).status_code == 200
+        final = await settled(c, path)
+        assert final["status"] == "completed" and final["stage"] == "done"
+        assert final["plan"]["in_scope"] is False
+        assert final["plan"]["refusal_reason"] == "No trades"
+        assert final["actions"] == [] and final["pending_interrupt"] is None
+        assert final["artifact_path"] is None
+        error(await c.get(f"{path}/export"), 404, "not_found")
+        assert any(row["id"] == run_id for row in (await c.get("/runs")).json())
+
+
 async def test_startup_reconciliation_reject_and_cancel(settings: Settings) -> None:
     root = settings.data_dir
     pending, missing, done = (uuid4().hex for _ in range(3))

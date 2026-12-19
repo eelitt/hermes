@@ -45,9 +45,7 @@ def build_graph(
 
     async def plan(state: State, config: RunnableConfig) -> dict:
         with node("planner"):
-            return await planner.planner(
-                state, chat(), list(reads), config.get("configurable", {})["thread_id"]
-            )
+            return await planner.planner(state, chat(), list(reads))
 
     async def research(state: State) -> dict:
         with node("researcher"):
@@ -74,7 +72,7 @@ def build_graph(
     graph.add_node("analyst", analyze)
     graph.add_node("actor", act)
     graph.add_edge(START, "planner")
-    graph.add_conditional_edges("planner", routing.after_planner, ["researcher", "actor", END])
+    graph.add_conditional_edges("planner", routing.after_planner, ["researcher", END])
     graph.add_conditional_edges("researcher", routing.after_researcher, ["analyst", END])
     graph.add_conditional_edges("analyst", routing.after_analyst, ["researcher", "actor", END])
     if checkpointer is None:

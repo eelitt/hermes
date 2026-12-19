@@ -46,7 +46,7 @@ async def test_retry_and_resume(trace: Trace) -> None:
         ]
     )
     with trace.activate(), node("planner"):
-        await planner(cast(State, {"goal": "goal"}), model, [], "test")
+        await planner(cast(State, {"goal": "goal"}), model, [])
     restored = Trace.restore(trace.settings.model_copy(update={"llm_model": "changed"}), "test")
     assert restored.data["llm"]["model"] == "original"
     first, second = restored.data["nodes"]

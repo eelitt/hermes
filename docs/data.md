@@ -189,7 +189,7 @@ The SSE `progress` payload in `ui.md` uses these same `event` strings. Stderr fo
 
 `hermes.graph.render.render_export` supplies the body after the non-export actions. The actor passes it through. The server checks that each heading is present before it writes the file. A body that fails the check returns `invalid_input` and does not create a file. The server does not parse the lines inside a section and does not compose the body.
 
-When `briefs` is empty, the body still has every heading. `## Evidence` carries the refusal or the reason no asset was briefed.
+When `briefs` is empty, the body still has every heading. `## Evidence` carries the reason no asset was briefed.
 
 When `briefs` is not empty, `## Evidence` has one `### {symbol}` block per brief, in brief order:
 

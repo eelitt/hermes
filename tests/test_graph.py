@@ -304,9 +304,8 @@ async def test_refusal_and_schema_retry(settings: Settings) -> None:
         not reads.calls and not result["plan"].save_requested and not result["plan"].note_requested
     )
     assert model.calls[0][0] == model.calls[1][0] and model.calls[1][-1].type == "human"
-    (action,) = result["actions"]
-    assert action.tool_name == "export_markdown" and action.action_id == "test:0"
-    assert "## Evidence\nNo orders" in action.arguments["body_markdown"]
+    assert not result.get("actions") and result["analysis"].summary == "No orders"
+    assert result["analysis"].actions == []
     failure = await reads.run(settings, FakeChatModel([invalid, invalid]))
     assert failure["error"] and not failure["actions"]
     failure = await reads.run(settings, FakeChatModel([plan(), reply(), reply()]))

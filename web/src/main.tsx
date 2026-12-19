@@ -21,7 +21,7 @@ function readMode(): Mode {
   return localStorage.getItem('hermes.ui.mode') === 'admin' ? 'admin' : 'normal'
 }
 
-function Composer({ post, busy, admin }: Pick<ReturnType<typeof useRuns>, 'post' | 'busy'> & { admin: boolean }) {
+function Composer({ post, busy, admin, notice }: Pick<ReturnType<typeof useRuns>, 'post' | 'busy' | 'notice'> & { admin: boolean }) {
   const [goal, setGoal] = useState('')
   const [auto, setAuto] = useState(false)
   const input = useRef<HTMLTextAreaElement>(null)
@@ -30,6 +30,7 @@ function Composer({ post, busy, admin }: Pick<ReturnType<typeof useRuns>, 'post'
       <Contours />
       <h1>New research</h1>
       <p>Set a research goal for equities or crypto.</p>
+      {notice && <p role="alert">{notice}</p>}
     </div>
     <form onSubmit={async event => {
       event.preventDefault()
@@ -67,7 +68,7 @@ function Composer({ post, busy, admin }: Pick<ReturnType<typeof useRuns>, 'post'
 
 function App() {
   const state = useRuns()
-  const { runs, run, select, connected, error, setError } = state
+  const { runs, run, select, connected, error, setError, setNotice } = state
   const [board, setBoard] = useState(false)
   const [query, setQuery] = useState('')
   const [drawer, setDrawer] = useState(false)
@@ -80,6 +81,7 @@ function App() {
     setBoard(false)
     setDrawer(false)
     setError('')
+    setNotice('')
     window.scrollTo(0, 0)
   }
   function card(row: Run) {
@@ -133,7 +135,7 @@ function App() {
         </div>}
       </aside>
       <main>
-        <div hidden={!!run}><Composer post={state.post} busy={state.busy} admin={admin}/></div>
+        <div hidden={!!run}><Composer post={state.post} busy={state.busy} admin={admin} notice={state.notice}/></div>
         {run && <Detail key={run.id} {...state} run={run} admin={admin}/>}
       </main>
     </div>

@@ -39,6 +39,10 @@ def _summary(data: dict, path: Path) -> None:
     )
     if data.get("error"):
         typer.echo(f"Error: {data['error']}")
+    plan = data.get("plan") or {}
+    if plan.get("in_scope") is False:
+        reason = plan.get("refusal_reason") or "Hermes only researches crypto and public equities."
+        typer.echo(reason)
     for gap in data.get("server_gaps", []):
         typer.echo(f"Server gap: {gap}")
     for action in data.get("actions", []):

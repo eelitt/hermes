@@ -62,7 +62,7 @@ def after_planner(state: State) -> str:
     if state.get("error"):
         return "__end__"
     plan = state["plan"]
-    return "researcher" if plan and plan.in_scope else "actor"
+    return "researcher" if plan and plan.in_scope else "__end__"
 
 
 def after_researcher(state: State) -> str:

@@ -16,7 +16,7 @@ flowchart TD
   runner --> graph[LangGraph StateGraph]
   graph --> planner[Planner]
   planner -->|in scope| researcher[Researcher]
-  planner -->|out of scope| actor[Actor]
+  planner -->|out of scope| endNode([END])
   researcher --> analyst[Analyst]
   analyst -->|gaps and budget left| researcher
   analyst --> actor
@@ -69,14 +69,14 @@ Owned servers launch as `sys.executable -m hermes.servers.market` and `sys.execu
 `hermes.runs` performs these steps. The CLI calls it. Phase 7 `hermes serve` calls the same module. Graph nodes do not.
 
 1. The caller supplies the thread id. The CLI generates one when `--thread` is omitted (`conventions.md`). Phase 7 sends it on `POST /runs` (`ui.md`). The runner inserts a `runs` row with status `running` and that id, and sets the LangGraph config `{"configurable": {"thread_id": ...}}`.
-2. The planner returns a structured plan and an `in_scope` flag.
+2. The planner returns a structured plan and an `in_scope` flag. When `in_scope` is false, the run ends with the refusal and no writes.
 3. The researcher gathers notes as in `graph.md`. Python appends structured notes from the tool envelopes. The model sees receipts, not raw payloads.
 4. The analyst reads the notes and returns prose. The checker fills snapshot facts from those notes and proposes actions. The analyst has no tools.
 5. When the checked analysis sets `needs_more_research` and `research_rounds` is still below `HERMES_MAX_RESEARCH_ROUNDS`, routing returns to the researcher. When `error` is set, routing ends the run. Otherwise routing goes to the actor.
 6. The actor validates proposed actions against the write-tool schemas. Non-export writes run first. It interrupts for each one unless auto-approve is on, and records `approved` before the tool call.
 7. The CLI or UI displays the frozen proposal. Serialize decisions per run and match the pending action ID before resuming. Reject stale decisions. Resume replays only unresolved approved writes, never completed, rejected or confirmed failed writes.
 8. The local server performs accepted writes. After those writes, `render_export` builds the markdown and the export write runs. `export_markdown` chooses the output path.
-9. The runner persists trace history as specified in `data.md` and updates the `runs` row. `hermes.tracing` appends the JSON log. The CLI prints the thread id, trace path, provider, model, estimate against actual tokens, failed actions and the export path if present. `hermes serve` returns the snapshot from `ui.md`.
+9. The runner persists trace history as specified in `data.md` and updates the `runs` row. `hermes.tracing` appends the JSON log. The CLI prints the thread id, trace path, provider, model, estimate against actual tokens, the refusal reason when `plan.in_scope` is false, failed actions and the export path if present. `hermes serve` returns the snapshot from `ui.md`.
 
 A confirmed tool failure is recorded and the run continues. An uncertain write stops at the durable approval (`graph.md`); the local server handles replay (`data.md`). A planner or analyst schema failure retries that node once, then ends the run with status `failed` and an error on the trace. Notes already stored stay on the checkpoint.
 

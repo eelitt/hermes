@@ -20,7 +20,7 @@ def export_action(run_id: str, index: int, title: str | None = None) -> Proposed
     )
 
 
-async def planner(state: State, model: Any, reads: list[str], run_id: str) -> dict:
+async def planner(state: State, model: Any, reads: list[str]) -> dict:
     def check(plan: Plan) -> None:
         if not plan.in_scope:
             return
@@ -67,6 +67,6 @@ async def planner(state: State, model: Any, reads: list[str], run_id: str) -> di
             candidates=[],
             gaps=plan.exclusions,
             needs_more_research=False,
-            actions=[export_action(run_id, 0)],
+            actions=[],
         )
     return update

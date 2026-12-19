@@ -60,7 +60,7 @@ Prefix the commands below with `uv run`, e.g. `uv run hermes run "Compare bitcoi
 
 | Command | Behavior |
 | --- | --- |
-| `hermes run GOAL [--thread ID] [--yes]` | New run. `--yes` enables auto-approve for that run only. Prints the thread id, trace path, provider, model, and estimate against actual tokens |
+| `hermes run GOAL [--thread ID] [--yes]` | New run. `--yes` enables auto-approve for that run only. Prints the thread id, trace path, provider, model, and estimate against actual tokens. When the plan is out of scope, also print the refusal reason |
 | `hermes resume THREAD_ID [--yes]` | Continue a pending decision or stopped thread. Bind a decision to the displayed action ID. Replay unresolved approved writes without prompting. Prints the same diagnosis fields as `run` |
 | `hermes watchlist` | Print domain rows. Read-only |
 | `hermes trace THREAD_ID` | Read-only diagnosis from the trace file: status, error, provider, model, estimate against actual tokens, per-node tokens and schema errors, failed tools, and checker edits. Does not open a checkpoint and does not call a tool. Works while `serve.lock` is held |

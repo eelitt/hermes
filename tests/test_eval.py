@@ -148,7 +148,9 @@ def test_golden_cli_and_false_passes(tmp_path: Path, offline: dict) -> None:
         return harness.score(task, trace, task["expected_watchlist"], 1)
 
     watch, search, compare, stock, refusal = offline.values()
-    assert len({Path(t["artifact_path"]).parent for t in offline.values()}) == 5
+    exported = [watch, search, compare, stock]
+    assert len({Path(t["artifact_path"]).parent for t in exported}) == 4
+    assert refusal["artifact_path"] is None and not refusal["actions"]
     for call in watch["tool_calls"]:
         if call["name"] == "crypto_quote":
             call["payload"]["coin_id"] = "bitcoin"

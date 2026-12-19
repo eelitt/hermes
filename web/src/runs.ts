@@ -98,7 +98,7 @@ export interface Run {
   next_node: keyof typeof stopped | null
   queue_position: number | null
   research_rounds: number
-  plan: { steps: { id: string; objective: string; status: string; tool_names: string[] }[]; refusal_reason: string | null } | null
+  plan: { steps: { id: string; objective: string; status: string; tool_names: string[] }[]; in_scope: boolean; refusal_reason: string | null } | null
   notes: { claim: string; source: string; kind: string }[]
   analysis: { summary: string; briefs: Brief[]; gaps: string[]; candidates: Candidate[] } | null
   actions: (Proposal & { status: string; result: string | null })[]
@@ -136,6 +136,7 @@ export function useRuns() {
   const [connected, setConnected] = useState<boolean | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [notice, setNotice] = useState('')
   const [progress, setProgress] = useState<Progress | null>(null)
   const version = useRef(0)
   const run = runs.find(row => row.id === selected)
@@ -180,17 +181,39 @@ export function useRuns() {
     return () => stream.close()
   }, [selected, live])
 
+  async function planned(id: string, row: Run) {
+    while (!row.plan && row.status !== 'failed' && row.status !== 'cancelled') {
+      await new Promise(resolve => window.setTimeout(resolve, 200))
+      row = await (await request(path(id))).json()
+      snapshot(row)
+    }
+    return row
+  }
+
   async function post(url: string, body?: object) {
     setBusy(true)
     setError('')
+    setNotice('')
     try {
       const response = await request(url, {
         method: 'POST',
         ...(body && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
       })
-      const row: Run = await response.json()
+      let row: Run = await response.json()
       snapshot(row)
-      if (url === '/runs') select(row.id)
+      if (url === '/runs') {
+        row = await planned(row.id, row)
+        if (row.plan?.in_scope) select(row.id)
+        else {
+          setNotice(
+            row.plan?.refusal_reason
+            || row.analysis?.summary
+            || row.error
+            || 'Hermes only researches crypto and public equities.',
+          )
+          return false
+        }
+      }
       return true
     } catch (err) {
       setError((err as Error).message)
@@ -201,5 +224,5 @@ export function useRuns() {
     }
   }
 
-  return { runs, run, select, post, error, setError, connected, busy, progress: live ? progress : null }
+  return { runs, run, select, post, error, setError, notice, setNotice, connected, busy, progress: live ? progress : null }
 }

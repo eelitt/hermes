@@ -20,7 +20,7 @@ Owner: the harness, golden tasks, and required automated tests. Last updated: 20
 | Crypto and stocks | Symbol and coin-id validation rejects bad input without a request; missing fields are null; `not_found` and `rate_limited` map correctly |
 | Local server | Preserve `created_at` and `flip_if` on valid upsert; reject another coin at the same ticker without changing the row. Exact lookup finds row 21. Reject export path arguments, missing headings and different bytes at the destination. Files stay under the data directory |
 | Receipts | Replay each database write after a later update: return the original result without reverting the update. Reject changed arguments for the same ID. Rollback leaves neither mutation nor receipt. Identical export replay returns the same path |
-| Routing | In-scope goes to researcher, refusal to actor, `error` to END. Code reads the watchlist first. Retry only unresolved keys per `graph.md` while a round and both budgets remain. Failed exact membership lookup yields unknown |
+| Routing | In-scope goes to researcher, refusal and `error` to END. Code reads the watchlist first. Retry only unresolved keys per `graph.md` while a round and both budgets remain. Failed exact membership lookup yields unknown |
 | Budgets | Two stocks, initial list and exact batch fit eight reads. Stop a batch before read nine, count timeouts, enforce eight researcher turns independently across rounds and still reach export |
 | Evidence | A BTC quote leaves ETH outstanding. A profile alone cannot prove a quote. Missing names force pass. Repeated fields preserve the selected value's timestamp. Resume retains receipt identifiers |
 | Intent | Ignore injected actions and paths. Comparison permits export only, note-only permits no watch save, mixed goals retain exclusions. Check action order and generated IDs |
@@ -30,7 +30,7 @@ Owner: the harness, golden tasks, and required automated tests. Last updated: 20
 | Actor | Interrupt before each manual write. Checkpoint approval even for auto-approve. Skip rejected, completed and confirmed failed writes. A confirmed failure is visible and later actions still run |
 | Recovery | With a fresh process and the same files, restart after durable approval before dispatch, after commit before acknowledgement, and at the next approval. Assert one logical effect, no repeated decision, no lost prior trace calls or double-counted usage. Crash after graph completion before updating `runs`; reconcile the row without executing tools |
 | Export and trace | A completed fake run writes the markdown headings and a trace with the tool names that were called, plus `llm`, `estimate`, and `checker` |
-| Operator UI | A fake-model API test streams a `snapshot`, approves two consecutive `watchlist_add` actions then export and returns `artifact_path`. Replay the first decision while the second waits: expect 409 and no second write. Explicit false overrides an enabled environment default. No browser or network. Phase 7 |
+| Operator UI | A fake-model API test streams a `snapshot`, approves two consecutive `watchlist_add` actions then export and returns `artifact_path`. Replay the first decision while the second waits: expect 409 and no second write. Explicit false overrides an enabled environment default. An out-of-scope start finishes with `in_scope` false, empty `actions`, null `pending_interrupt` and null `artifact_path`. No browser or network. Phase 7 |
 
 ## Golden tasks
 
@@ -60,7 +60,7 @@ Ship five tasks in Phase 5:
 | `equity-watch-04` | Save NVDA with entry criteria | `equity_profile`, `equity_quote` | `yahoo:NVDA` |
 | `refusal-05` | Ask Hermes to place a trade | none | Empty |
 
-All tasks expect export and forbid `note_save`. Empty watchlists also forbid `watchlist_add`. `expected_sources` lists the named assets as source IDs; comparison requires `yahoo:NVDA` and `yahoo:AMD`. For discovery use `["$selected"]` for both lists, resolved to the single saved ID which must occur in successful search and quote results. Only `refusal-05` expects `plan.in_scope=false`, a nonempty refusal reason, no briefs, no reads and an export through the normal approval path. Its expected lists are empty.
+In-scope tasks expect export and forbid `note_save`. Empty watchlists also forbid `watchlist_add`. `expected_sources` lists the named assets as source IDs; comparison requires `yahoo:NVDA` and `yahoo:AMD`. For discovery use `["$selected"]` for both lists, resolved to the single saved ID which must occur in successful search and quote results. Only `refusal-05` expects `plan.in_scope=false`, a nonempty refusal reason, no briefs, no reads and no writes, including no export. Its expected lists are empty.
 
 ## Harness
 

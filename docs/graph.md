@@ -24,7 +24,7 @@ flowchart TD
   startNode([START]) --> planner
   planner -->|error| endNode([END])
   planner -->|in_scope| researcher
-  planner -->|out of scope| actor
+  planner -->|out of scope| endNode
   researcher --> analyst
   analyst -->|error| endNode
   analyst -->|needs_more_research and rounds remain| researcher
@@ -35,7 +35,7 @@ flowchart TD
 
 Implement edges in `hermes.graph.routing` as functions of state. When `error` is set, route to END. `HERMES_MAX_RESEARCH_ROUNDS` counts researcher entries, including the first (default two). Across all rounds allow `HERMES_MAX_TOOL_CALLS` dispatched reads (default eight) and separately at most eight researcher model turns. Planner and analyst retain their own schema retries. Writes use only the final approved list and consume neither research budget.
 
-Out-of-scope plans still go to the actor so the refusal is exported through the same artifact path. The planner fills `analysis.summary` with the refusal, leaves `briefs` and `candidates` empty, and adds a single `export_markdown` action with a title and no body. The actor renders the body.
+Out-of-scope plans end after the planner. The planner fills `analysis.summary` with the refusal, leaves `briefs`, `candidates` and `actions` empty, and proposes no export.
 
 ## State
 
@@ -170,7 +170,7 @@ Structured output: `Plan`. Use at most five steps with read-allowlisted tools. S
 
 Use unique step IDs, one watchlist step and one step per named asset. Set `asset` to the requested crypto ID or uppercase equity symbol; leave it null for general lookups. A named crypto step includes `crypto_quote` and `crypto_profile`; an equity step includes `equity_quote`, `equity_profile`, and `equity_snapshot`. For discovery, bind the selected search identifier before its first asset lookup. Never infer a missing identifier from prose in Python.
 
-For a refusal Python clears both request flags and creates only the export proposal.
+For a refusal Python clears both request flags, empties `steps`, and creates no actions.
 
 ### Researcher
 
@@ -239,9 +239,9 @@ The checker then runs in this node. It does not call the model.
 
 ### Actor
 
-One actor, one phase per invocation. Return state and wait for a synchronous durable checkpoint before the next invocation. Do not execute a loop of writes inside a node. Freeze the final ordered list on entry; Python assigns `{thread_id}:{index}` (zero-based) once, including for refusal exports. Never renumber on resume.
+One actor, one phase per invocation. Return state and wait for a synchronous durable checkpoint before the next invocation. Do not execute a loop of writes inside a node. Freeze the final ordered list on entry; Python assigns `{thread_id}:{index}` (zero-based) once. Never renumber on resume.
 
-1. **Prepare.** Copy the current proposal into a `proposed` record. For the last action, `hermes.graph.render.render_export` builds the body from the goal, checked briefs and prior results; for a refusal use `analysis.summary` and empty asset blocks. Validate the write allowlist and `mcp.md` arguments. Invalid actions become `failed` with the reason and advance. Otherwise freeze the exact arguments including the export body, and checkpoint before `decide`.
+1. **Prepare.** Copy the current proposal into a `proposed` record. For the last action, `hermes.graph.render.render_export` builds the body from the goal, checked briefs and prior results. Validate the write allowlist and `mcp.md` arguments. Invalid actions become `failed` with the reason and advance. Otherwise freeze the exact arguments including the export body, and checkpoint before `decide`.
 2. **Decide.** Interrupt with `{action_id, tool_name, arguments, reason}` unless auto-approved. The runner checks the decision against this pending action. Resume with `{action_id, approved}`. A rejection goes to `advance`. Approval, including automatic approval, returns `approved` and `execute` without calling the tool.
 3. **Execute.** Only a durably `approved` record may dispatch. Use its frozen arguments and ID. Success records `completed` and the result; only successful export sets `artifact_path`. A confirmed error envelope records `failed` and its message. Both go to `advance`. If delivery or commit is uncertain (timeout, lost reply, crash), leave the checkpoint at `approved`/`execute` and stop the invocation without marking the run terminal. On resume automatically replay that same request without another decision. Do not spin on repeated transport failures. See [write recovery](data.md#write-recovery).
 4. **Advance.** Skip `completed`, `rejected` and confirmed `failed` records. Increment the index and prepare the next action, or end. A finished actor yields run status `completed` even with failed actions. Report each failure separately.
