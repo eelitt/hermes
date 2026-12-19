@@ -1,3 +1,4 @@
+
 # Hermes
 
 Hermes is a local research assistant designed to turn a question about stocks or crypto into a sourced Markdown report and a watchlist you approve. It does not place trades.
@@ -7,6 +8,15 @@ Hermes is a local research assistant designed to turn a question about stocks or
 [![MCP via FastMCP](https://img.shields.io/badge/MCP-FastMCP-4B5563?logo=modelcontextprotocol&logoColor=white)](docs/mcp.md)
 [![xAI Grok](https://img.shields.io/badge/xAI-Grok-18181B)](docs/stack-rationale.md#why-xai-grok)
 [![SQLite](https://img.shields.io/badge/SQLite-003B57?logo=sqlite&logoColor=white)](docs/data.md)
+
+<img width="1888" height="875" alt="hermes done" src="https://github.com/user-attachments/assets/d0d2da8c-3072-4b3a-a160-14442e1ec397" />
+<img width="1905" height="912" alt="hermes approval 3" src="https://github.com/user-attachments/assets/df68c40b-57a0-4c07-95bf-e3cfecc58502" />
+<img width="1877" height="913" alt="hermes approval 2" src="https://github.com/user-attachments/assets/dfb3d1e5-3e63-4f05-a00a-c477526f2f4a" />
+<img width="1894" height="769" alt="hermes approval" src="https://github.com/user-attachments/assets/85a8a73d-086a-4d93-a6dd-b808c4166bf7" />
+<img width="1917" height="833" alt="hermes analysis" src="https://github.com/user-attachments/assets/a28b4606-f15e-4d95-8f52-9eef2a5f0ab7" />
+<img width="1898" height="800" alt="hermes_research" src="https://github.com/user-attachments/assets/def83ae5-b06a-4ad6-9dfd-1b9556526055" />
+<img width="1906" height="685" alt="hermes planning" src="https://github.com/user-attachments/assets/45d6930b-a7a8-4199-9461-07e73aa751dd" />
+<img width="1894" height="906" alt="hermes_detail" src="https://github.com/user-attachments/assets/c57e2b8c-2777-4fb9-847a-a266f833a539" />
 
 Try the [live NVDA demo](#live-nvda-demo) to save a watchlist entry and generate a report, or run the [evaluation suite](#live-evaluation) with temporary storage.
 
