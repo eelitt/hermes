@@ -58,6 +58,8 @@ WRITE_TOOLS = frozenset({
 
 A test starts `market` and `local` in-process, lists tools, and asserts that the discovered names equal `READ_TOOLS | WRITE_TOOLS` and that the two sets are disjoint. `market` exposes every read tool except `watchlist_list`. `local` exposes `watchlist_list` and `WRITE_TOOLS`. Adding a tool without updating both the set and this document fails that test.
 
+FastMCP `ClientGroup` exposes `market_<tool>` and `local_<tool>` through one `MCPAdapter`. Verify the server and name together before comparing the unprefixed catalog. Calls through the adapter use the transport name.
+
 The researcher receives `READ_TOOLS` plus the upstream reads the filter kept. The actor receives `WRITE_TOOLS`. `watchlist_list` stays on the read side. Upstream tools are never given to the actor.
 
 ## Result envelope
@@ -90,7 +92,7 @@ Module `hermes.servers.market`. Read-only. A tool on this server that opens `her
 
 ### Crypto tools
 
-CoinGecko. Cache identical GETs in memory for 60 seconds per process.
+CoinGecko. Cache identical GETs in memory for 60 seconds per process. Quote and profile share the `/coins/{coin_id}` response. Cache hits retain the original retrieval timestamp.
 
 `crypto_search(query: str) -> data.matches[]` with at most five `{coin_id, symbol, name}`.
 
@@ -110,6 +112,8 @@ Validate `coin_id` as `^[a-z0-9-]{1,80}$` before calling the network.
 ### Equity tools
 
 `yfinance` is imported only for these tools.
+
+Use the `symbol` returned by `Ticker.info`, never a Hermes fallback to the request. This identifies the result at the library boundary, not an independent Yahoo identity check: `yfinance` 1.9.0 can populate `symbol` from the requested ticker.
 
 `equity_quote(symbol: str)`, `equity_profile(symbol: str)`, and `equity_snapshot(symbol: str)`. Validate symbols as `^[A-Z][A-Z0-9.-]{0,9}$` after uppercasing. Missing upstream fields are null. These tools do not invent prices, volume, insider trades, or earnings figures. Insider filings, when they are cited, come from the EDGAR server. Do not fill quote, profile, or snapshot fields from memory or from a search snippet inside these tools.
 
