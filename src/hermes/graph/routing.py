@@ -58,3 +58,10 @@ def after_analyst(state: State) -> str:
         return "__end__"
     analysis = state["analysis"]
     return "researcher" if analysis and analysis.needs_more_research else "actor"
+
+
+def after_actor(state: State) -> str:
+    analysis = state["analysis"]
+    if state.get("error") or not analysis or state["action_index"] >= len(analysis.actions):
+        return "__end__"
+    return "actor"

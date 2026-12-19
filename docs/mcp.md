@@ -4,7 +4,9 @@ Owner: server process model and tool contracts. Last updated: 2026-12-19.
 
 ## Process model
 
-Hermes has one MCP client and several MCP servers. The client is `MCPAdapter` from `langchain.mcp`. `hermes.runs` builds one config whose `mcpServers` map has an entry per server, opens the adapter, and calls `list_tools()` once. That call talks to every server in the map. The runner holds the adapter context for the whole process. Phase 7 still uses one adapter; overlapping runs stay queued until OQ-10 is answered (`architecture.md`).
+`hermes.runs` holds `async with hermes.mcp_runtime.open_tools(settings) as (tools, gaps)` for the run. One `MCPConfig.mcpServers` map supplies FastMCP `ClientGroup` members to one `langchain.mcp.MCPAdapter`. Group startup is all-or-nothing, so the runtime first connects and checks discovery on each optional member under the tool timeout. Optional clients decline elicitation, which also lets the adapter reuse their open sessions without cloning. The adapter lists the surviving group once. Owned startup errors propagate. Phase 7 still uses one adapter; overlapping runs stay queued until OQ-10 is answered (`architecture.md`).
+
+Stdio uses the SDK's default child environment plus explicit settings: the absolute `HERMES_DATA_DIR` for local, `TAVILY_API_KEY` and `COINGECKO_API_KEY` for market, and each optional server's own setting below. Credentials are never command arguments or gap details. `keep_alive=False` releases the subprocesses on context exit.
 
 Hermes owns two FastMCP apps. Each has a `main` that calls `mcp.run()`. Neither imports `hermes.graph`.
 
@@ -26,16 +28,16 @@ These are optional entries in the same client config. They are not wrapped by a 
 
 | Server | Client entry | Enabled when | Read tools the model may see |
 | --- | --- | --- | --- |
-| `@cyanheads/secedgar-mcp-server` via `npx` | `edgar` | `EDGAR_USER_AGENT` is `Hermes <email>` | Company search, filing search, one filing's text, a financial snapshot, insider Form 4 filings |
-| GitHub's official MCP server | `github` | `GITHUB_PERSONAL_ACCESS_TOKEN` is set | Public repository search, file contents, commits, and releases |
+| `npx -y @cyanheads/secedgar-mcp-server@0.23.1` (`npx.cmd` on Windows, Node 24+) | `edgar` | `EDGAR_USER_AGENT` is `Hermes <email>` | `edgar_secedgar_company_search`, `edgar_secedgar_search_filings`, `edgar_secedgar_get_filing`, `edgar_secedgar_get_snapshot`, `edgar_secedgar_get_insider_transactions` |
+| Official `github-mcp-server stdio --read-only --toolsets=repos` on PATH | `github` | `GITHUB_PERSONAL_ACCESS_TOKEN` is set | `github_search_repositories`, `github_get_file_contents`, `github_list_commits`, `github_get_commit`, `github_list_releases`, `github_get_latest_release`, `github_get_release_by_tag` |
 
 The SEC requires that User-Agent on every request. No SEC account is required. Issues, pull requests, and any other GitHub write are dropped by the filter. EDGAR tools that query tables or run SQL are dropped too. CoinGecko's hosted MCP server is not in the config. Crypto tools on `market` are the crypto surface.
 
-Exact upstream tool strings are written into this table in Phase 4, after listing the installed server. Until then, tests with those entries omitted expect only the owned names. A test with a fake extra server that offers one allowed read and one write asserts that the filter keeps the read and drops the write. If an optional server fails to start, the run continues with the servers that did start, and the trace records the gap.
+Names verified by Windows stdio `tools/list` on 2026-12-19 with EDGAR 0.23.1 and GitHub 2.4.1, using placeholders and no service calls. Use a GitHub token limited to public repositories: read-only mode limits operations, not repository visibility. Missing settings omit the server without a gap. Optional startup failures yield only the server name (`edgar` or `github`) in `gaps` for the runner to trace. Offline tests use fake servers to check allowed reads, forbidden writes, wrong-server names, discovery failure and routing.
 
 ## Classification
 
-`hermes.mcp_runtime` defines two frozensets:
+`hermes.mcp_runtime` defines `UPSTREAM_READS` (the namespaced strings above) and two owned frozensets:
 
 ```python
 READ_TOOLS = frozenset({
@@ -64,7 +66,7 @@ The researcher receives `READ_TOOLS` plus the upstream reads the filter kept. Th
 
 ## Result envelope
 
-Tools return this shape and catch upstream failures inside the tool. Reserve Python exceptions for bugs.
+Owned tools return this shape and catch upstream failures inside the tool. Reserve Python exceptions for bugs. Optional tools retain their native MCP results.
 
 ```json
 {"ok": true, "data": {}}

@@ -8,7 +8,7 @@ Hermes is a local research assistant designed to turn a question about stocks or
 [![xAI Grok](https://img.shields.io/badge/xAI-Grok-18181B)](docs/stack-rationale.md#why-xai-grok)
 [![SQLite](https://img.shields.io/badge/SQLite-003B57?logo=sqlite&logoColor=white)](docs/data.md)
 
-**Status: Specification.** The [Python package and CLI skeleton](#install) are available. Research commands are not implemented yet.
+**Status: Specification.** The [research CLI](#install) is available for development. Live evaluation and demo verification are still ahead.
 
 [Architecture](docs/architecture.md) · [Stack decisions](docs/stack-rationale.md) · [Evaluation](docs/evaluation.md) · [Roadmap](docs/roadmap.md)
 
@@ -23,6 +23,16 @@ uv run pytest
 ```
 
 CLI help and offline tests need no `.env` or API keys.
+
+For live research, copy `.env.example` to `.env` and set `XAI_API_KEY` and `HERMES_LLM_MODEL`. Grok requests are paid. Run from the same directory when resuming:
+
+```powershell
+uv run hermes run "Compare Bitcoin and Ethereum for next week." --thread weekly
+uv run hermes trace weekly
+uv run hermes watchlist
+```
+
+Each write prompts separately. If the process stops, use `uv run hermes resume weekly`. A previously approved write with an uncertain result retries under its original ID. `--yes` approves all remaining writes. Start a new run with a new thread ID, or omit `--thread` to generate one.
 
 ## Example workflow
 

@@ -1,12 +1,19 @@
+import asyncio
 from collections.abc import Callable
 from typing import Any
 
 from langchain_core.exceptions import OutputParserException
-from langchain_core.messages import BaseMessage, HumanMessage
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from langchain_xai import ChatXAI
 from pydantic import BaseModel
 
 from hermes.config import Settings
+from hermes.tracing import llm_call, model_timeout
+
+
+def record_usage(call: dict, message: AIMessage) -> None:
+    if usage := message.usage_metadata:
+        call.update(prompt_tokens=usage["input_tokens"], completion_tokens=usage["output_tokens"])
 
 
 async def structured[T: BaseModel](
@@ -15,18 +22,27 @@ async def structured[T: BaseModel](
     messages: list[BaseMessage],
     check: Callable[[T], None] | None = None,
 ) -> T:
-    bound = model.with_structured_output(schema)
+    bound = model.with_structured_output(schema, include_raw=True)
     for attempt in range(2):
-        try:
-            result = schema.model_validate(await bound.ainvoke(messages))
-            if check:
-                check(result)
-            return result
-        except (ValueError, OutputParserException) as exc:
-            if attempt:
-                raise ValueError(f"Invalid {schema.__name__}: {exc}") from exc
-            messages = [*messages, HumanMessage(content=f"Correct this validation error: {exc}")]
-    raise AssertionError("unreachable")
+        with llm_call(retry=bool(attempt)) as call:
+            try:
+                async with asyncio.timeout(model_timeout()):
+                    response = await bound.ainvoke(messages)
+                record_usage(call, response["raw"])
+                if error := response["parsing_error"]:
+                    raise ValueError(str(error)) from error
+                result = schema.model_validate(response["parsed"])
+                if check:
+                    check(result)
+                return result
+            except (ValueError, OutputParserException) as exc:
+                failure = f"Invalid {schema.__name__}: {type(exc).__name__}"
+                call["schema_error"] = failure
+                messages = [
+                    *messages,
+                    HumanMessage(content=f"Correct this validation error: {exc}"),
+                ]
+    raise ValueError(failure)
 
 
 def get_chat_model(settings: Settings) -> ChatXAI:

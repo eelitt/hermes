@@ -15,7 +15,7 @@ The researcher may keep a private message list inside the node to run its tool l
 
 `build_graph(tools, checkpointer)` lives in `hermes.graph.builder`. It receives already classified tools. It does not open MCP connections itself. `hermes.runs` owns the adapter lifespan and passes tools in.
 
-Pass unprefixed tool names and invoke with `goal` in the input and `thread_id` in `configurable`. Tests inject `model` and `settings` by keyword. Phase 3 stops after the actor prepares the first record: `analysis.actions` holds all proposals and `actions` holds the prepared record. No write is dispatched. Phase 4 adds the approval and execution loop below.
+Pass unprefixed owned names and namespaced approved upstream reads. Invoke with `goal` in the input and `thread_id` in `configurable`. Tests inject `model` and `settings` by keyword. Without a checkpointer, the graph is proposal-only: `analysis.actions` holds all proposals and the actor prepares the first record but never executes it. The runner supplies a SQLite checkpointer and synchronous durability for the approval loop below.
 
 ## Routing
 

@@ -62,7 +62,7 @@ Repository root: `tests/`, `evals/harness.py`, `evals/golden/tasks.jsonl`, ignor
 | Market server | Read-only external data. Module `hermes.servers.market` | HTTP or `yfinance` | Write the domain database |
 | Local server | Watchlist, notes, exports | Write under `HERMES_DATA_DIR` | Call an LLM or the market APIs |
 
-Owned servers launch as `sys.executable -m hermes.servers.market` and `sys.executable -m hermes.servers.local`. EDGAR launches with `npx` when `EDGAR_USER_AGENT` is set. GitHub's official server launches when `GITHUB_PERSONAL_ACCESS_TOKEN` is set. Children inherit the environment. A missing optional setting means that server is left out of the config and the run continues. Tests pass FastMCP instances straight into `MCPAdapter` and do not spawn those processes.
+Owned servers launch as `sys.executable -m hermes.servers.market` and `sys.executable -m hermes.servers.local`. EDGAR launches with `npx` when `EDGAR_USER_AGENT` is configured. GitHub's official server launches when `GITHUB_PERSONAL_ACCESS_TOKEN` is set. The [client configuration](mcp.md#process-model) passes each server's settings explicitly. One `MCPAdapter` wraps a FastMCP `ClientGroup` of surviving clients. Tests use in-process FastMCP instances instead of spawning servers.
 
 ## Life of a run
 
@@ -99,6 +99,8 @@ A live pid in `serve.lock` means `hermes run` and `hermes resume` exit without o
 ## Recovery
 
 Before CLI resume for the selected thread or on serve startup for all threads, reconcile `running` and `interrupted` rows with no live task. Never restart cancelled or terminal runs. Restore the trace history before updating it.
+
+The CLI holds an exclusive OS lock on `runs/<thread_id>.lock` from before row lookup through the last trace and row update. A second caller fails immediately. File presence alone does not mean a run is live. Reconciliation inspects the checkpoint before opening any MCP client or model. A stopped write resumes from `execute` with the original arguments; the CLI does not infer approval from a trace.
 
 | Checkpoint | Write `runs.status` |
 | --- | --- |

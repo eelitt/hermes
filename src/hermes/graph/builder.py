@@ -8,7 +8,8 @@ from hermes.graph import routing
 from hermes.graph.nodes import actor, analyst, planner, researcher
 from hermes.graph.state import State
 from hermes.llm import get_chat_model
-from hermes.mcp_runtime import READ_TOOLS
+from hermes.mcp_runtime import READ_TOOLS, UPSTREAM_READS, WRITE_TOOLS
+from hermes.tracing import node
 
 if TYPE_CHECKING:
     from langgraph.checkpoint.base import BaseCheckpointSaver
@@ -31,32 +32,54 @@ def build_graph(
     from langgraph.graph import END, START, StateGraph
 
     limits = settings or defaults
-    chat = model if model is not None else get_chat_model(limits)
-    reads = {tool.name: tool for tool in tools if tool.name in READ_TOOLS}
-    if "watchlist_list" not in reads:
+    reads = {tool.name: tool for tool in tools if tool.name in READ_TOOLS | UPSTREAM_READS}
+    writes = {tool.name: tool for tool in tools if tool.name in WRITE_TOOLS}
+    if tools and "watchlist_list" not in reads:
         raise ValueError("Missing watchlist_list")
 
+    def chat() -> Any:
+        nonlocal model
+        if model is None:
+            model = get_chat_model(limits)
+        return model
+
     async def plan(state: State, config: RunnableConfig) -> dict:
-        return await planner.planner(
-            state, chat, list(reads), config.get("configurable", {})["thread_id"]
-        )
+        with node("planner"):
+            return await planner.planner(
+                state, chat(), list(reads), config.get("configurable", {})["thread_id"]
+            )
 
     async def research(state: State) -> dict:
-        return await researcher.researcher(state, chat, reads, limits)
+        with node("researcher"):
+            return await researcher.researcher(state, chat(), reads, limits)
 
     async def analyze(state: State, config: RunnableConfig) -> dict:
-        return await analyst.analyst(
-            state, chat, limits, config.get("configurable", {})["thread_id"]
-        )
+        with node("analyst"):
+            return await analyst.analyst(
+                state, chat(), limits, config.get("configurable", {})["thread_id"]
+            )
+
+    async def act(state: State, config: RunnableConfig) -> dict:
+        with node("actor"):
+            return await actor.actor(
+                state,
+                writes,
+                limits.tool_timeout_seconds,
+                config.get("configurable", {})["thread_id"],
+            )
 
     graph = StateGraph(State, input_schema=RunInput)
     graph.add_node("planner", plan)
     graph.add_node("researcher", research)
     graph.add_node("analyst", analyze)
-    graph.add_node("actor", actor.actor)
+    graph.add_node("actor", act)
     graph.add_edge(START, "planner")
     graph.add_conditional_edges("planner", routing.after_planner, ["researcher", "actor", END])
     graph.add_conditional_edges("researcher", routing.after_researcher, ["analyst", END])
     graph.add_conditional_edges("analyst", routing.after_analyst, ["researcher", "actor", END])
-    graph.add_edge("actor", END)
+    if checkpointer is None:
+        # Proposal-only graphs cannot durably approve a write.
+        graph.add_edge("actor", END)
+    else:
+        graph.add_conditional_edges("actor", routing.after_actor, ["actor", END])
     return graph.compile(checkpointer=checkpointer)

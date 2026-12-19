@@ -25,6 +25,7 @@ from hermes.graph.state import (
     WatchCandidate,
 )
 from hermes.llm import structured
+from hermes.tracing import checker_applied
 
 
 def _evidence(notes: list[ResearchNote]) -> list[dict]:
@@ -208,4 +209,18 @@ async def analyst(state: State, model: Any, settings: Settings, run_id: str) -> 
         )
     except ValueError as exc:
         return {"error": str(exc)}
-    return {"analysis": check(state, draft, settings, run_id)}
+    analysis = check(state, draft, settings, run_id)
+    proposed = {b.source for b in draft.briefs}
+    watches = {b.source for b in draft.briefs if b.disposition == "watch"}
+    checker_applied(
+        facts_filled=sum(len(b.facts) for b in analysis.briefs),
+        briefs_added=sum(b.source not in proposed for b in analysis.briefs),
+        watches_demoted=sum(
+            b.source in watches and b.disposition == "pass" for b in analysis.briefs
+        ),
+        export_inserted=True,
+        needs_more_research_forced_false=(
+            draft.needs_more_research and not analysis.needs_more_research
+        ),
+    )
+    return {"analysis": analysis}

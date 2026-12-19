@@ -12,6 +12,7 @@ All runtime files live under `HERMES_DATA_DIR`, default `./data`, which is gitig
 | `checkpoints.db` | `AsyncSqliteSaver` inside `hermes.runs` | LangGraph checkpoints and interrupts |
 | `exports/<run-id>.md` | Local server `export_markdown` | Human-readable result |
 | `runs/<run-id>.json` | `hermes.runs` | Redactable, restart-safe trace of one run |
+| `runs/<run-id>.lock` | `hermes.runs` | CLI process lock for the run; the OS releases ownership on exit |
 | `logs/hermes.jsonl` | `hermes.tracing` | Append-only event log across runs |
 | `evals/<timestamp>.json` | `hermes eval` | One eval report. Gitignored with the rest of `data/` |
 | `serve.lock` | `hermes serve` | Phase 7 process lock. Body in `architecture.md` |
@@ -93,9 +94,13 @@ Use `AsyncSqliteSaver` on `checkpoints.db` with synchronous durability between g
 
 Keep checkpoint writes on this file only. Do not point the saver at `hermes.db`.
 
+Use a strict `JsonPlusSerializer` with the graph payload classes explicitly allowed for the runner's saver. Never change the global serializer to accept arbitrary classes.
+
 ## Trace
 
 `hermes.runs` atomically replaces `data/runs/<run-id>.json` after each finished call, checkpoint, interrupt and stop. Reload it before resuming. Keep earlier node attempts, calls, model identity, checker counts and usage; append new attempts once and derive totals from the combined history. Each write attempt includes `action_id`. The checkpoint wins for action status and cursor. A lost reply is not evidence of failure; record uncertainty until replay resolves it.
+
+`pending` holds the frozen interrupt or null. `server_gaps` lists optional servers that could not start. A write with no confirmed reply has `ok: null` and an error code such as `uncertain` or `timeout`. Its run stays `running` without a live task. On terminal recovery set `finished_at` from the checkpoint, even if the prior trace lacked it.
 
 ```json
 {

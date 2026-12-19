@@ -20,12 +20,18 @@ from hermes.graph.routing import (
     outstanding,
 )
 from hermes.graph.state import Plan, ResearchNote, State
+from hermes.llm import record_usage
+from hermes.mcp_runtime import UPSTREAM_READS
+from hermes.tracing import llm_call, tool_call
 
 
 def _schema(tool: BaseTool) -> dict:
     schema = deepcopy(convert_to_openai_tool(tool))
     params = schema["function"]["parameters"]
-    params["properties"]["step_id"] = {"type": "string", "description": "Plan step for routing"}
+    params.setdefault("properties", {})["step_id"] = {
+        "type": "string",
+        "description": "Plan step for routing",
+    }
     return schema
 
 
@@ -59,6 +65,12 @@ async def _invoke(tool: BaseTool, args: dict, timeout: float) -> dict:
         if isinstance(result, ToolMessage):
             if result.status == "error":
                 return {"ok": False}
+            if tool.name in UPSTREAM_READS:
+                # Third-party MCP results do not use the owned servers' envelope.
+                text = result.text
+                if not text and isinstance(result.artifact, dict):
+                    text = json.dumps(result.artifact.get("structured_content"))
+                return {"ok": True, "data": {"text": text[:1200]}}
             if isinstance(result.artifact, dict) and "structured_content" in result.artifact:
                 return result.artifact["structured_content"]
             if isinstance(result.content, str):
@@ -83,7 +95,11 @@ async def researcher(
     async def dispatch(key: Key, args: dict) -> None:
         nonlocal used
         used += 1
-        result = await _invoke(reads[key[1]], args, settings.tool_timeout_seconds)
+        with tool_call(key[1], research_round=state["research_rounds"] + 1) as call:
+            result = await _invoke(reads[key[1]], args, settings.tool_timeout_seconds)
+            ok = bool(result.get("ok"))
+            code = None if ok else (result.get("error") or {}).get("code") or "upstream"
+            call.update(ok=ok, error_code=code, payload=result.get("data" if ok else "error"))
         notes.extend(project(key, args, result))
 
     watch_step = next(
@@ -107,14 +123,16 @@ async def researcher(
         }
         turns += 1
         try:
-            async with asyncio.timeout(settings.model_timeout_seconds):
-                response = await bound.ainvoke(
-                    [
-                        SystemMessage(content=prompts.researcher(settings)),
-                        HumanMessage(content=state["goal"]),
-                        HumanMessage(content=json.dumps(context)),
-                    ]
-                )
+            with llm_call() as call_info:
+                async with asyncio.timeout(settings.model_timeout_seconds):
+                    response = await bound.ainvoke(
+                        [
+                            SystemMessage(content=prompts.researcher(settings)),
+                            HumanMessage(content=state["goal"]),
+                            HumanMessage(content=json.dumps(context)),
+                        ]
+                    )
+                record_usage(call_info, response)
         except TimeoutError:
             notes.append(gap(("researcher", "model", None), "timeout"))
             continue
