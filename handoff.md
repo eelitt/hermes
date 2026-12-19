@@ -1,13 +1,13 @@
 # Handoff
 
-**Phase 0 complete.** Python 3.12 package, lockfile, CLI help, settings and offline tests are in place. No research commands yet.
+**Phase 1 complete.** SQLite domain storage and the four local MCP tools are implemented. The CLI still provides help only.
 
 ## Next action
 
-Implement [Phase 1: domain and local server](docs/roadmap.md#phase-1--domain-and-local-server) using the Phase 1 reading path in [AGENTS.md](AGENTS.md).
+Implement [Phase 2: market server](docs/roadmap.md#phase-2--market-server) using the Phase 2 reading path in [AGENTS.md](AGENTS.md). Include the combined tool catalog test.
 
 - Blockers: none.
 
 ## Latest session · 2026-12-19
 
-`uv sync`, Ruff, Pyright and all four offline tests passed. OQ-11 resolved: the SQLite saver blocked unregistered model reconstruction with and without `.env`. Call `load_settings()` before checkpoint imports.
+Ruff, Pyright and 11 offline tests passed. In-process MCP tests cover watchlist identity and exact lookup, transactional replay and rollback, and confined atomic exports. Export publication requires hard links. LangChain reports its MCP adapter is in beta.

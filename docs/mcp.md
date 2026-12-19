@@ -146,7 +146,7 @@ Snapshot `data` fields, each nullable when `yfinance` omits it:
 
 Module `hermes.servers.local`. Uses `hermes.domain.db`. Creates tables on startup. Enables SQLite WAL mode. A tool on this server that calls CoinGecko, Tavily, DuckDuckGo, Yahoo, or `yfinance` fails the server test.
 
-`watchlist_list(limit: int = 20, keys=None) -> data` returns `items` with stored fields, newest update first, and `has_more`. Without keys clamp `limit` to 1..100 and flag omitted rows. With `keys`, accept 1..100 distinct `{asset_type, symbol}` pairs, uppercase symbols and return all exact matches regardless of `limit`, with `has_more=false`. Only a complete successful result establishes absence for covered keys.
+`watchlist_list(limit: int = 20, keys=None) -> data` returns `items` with stored fields, newest update first, and `has_more`. Both list and add return `risks` as an array instead of the storage column `risks_json`. Without keys clamp `limit` to 1..100 and flag omitted rows. With `keys`, accept 1..100 distinct `{asset_type, symbol}` pairs, uppercase symbols and return all exact matches regardless of `limit`, with `has_more=false`. Only a complete successful result establishes absence for covered keys.
 
 Every write takes `source_run_id` matching `^[A-Za-z0-9_-]{1,80}$` and `action_id` equal to that ID followed by `:` and the zero-based decimal action index. The actor supplies both, never the model. Apply [write recovery](data.md#write-recovery) before changing data.
 
@@ -163,9 +163,11 @@ Every write takes `source_run_id` matching `^[A-Za-z0-9_-]{1,80}$` and `action_i
 | `risks` | 1..8 strings, each 1..300 characters |
 | `confidence` | `low`, `medium`, or `high` |
 
-`note_save(title, body_markdown, tags, source_run_id, action_id)` inserts a note using `action_id` as the stored `idempotency_key`. `title` is 1..160 characters. `body_markdown` is at most 50_000 characters. `tags` holds at most 8 short strings.
+`note_save(title, body_markdown, tags, source_run_id, action_id)` inserts a note using `action_id` as the stored `idempotency_key` and returns the integer `data.id`. `title` is 1..160 characters. `body_markdown` is at most 50_000 characters. `tags` holds at most 8 strings of 1..80 characters each.
 
-`export_markdown(title, body_markdown, source_run_id, action_id)` atomically publishes `exports/<source_run_id>.md` under `HERMES_DATA_DIR`. The tool has no path argument. Require the headings in `data.md`. Return the absolute `data.path` on first publication or identical replay. Never overwrite different content.
+`export_markdown(title, body_markdown, source_run_id, action_id)` atomically publishes `exports/<source_run_id>.md` under `HERMES_DATA_DIR`. The tool has no path argument. Require a nonempty single-line title, `# {title}` on the first line and the remaining headings in `data.md` in order. Return the absolute `data.path` on first publication or identical replay. Never overwrite different content.
+
+Local validation errors return `invalid_input`. SQLite and filesystem operation failures return `upstream` without exposing storage details.
 
 ## Server skeleton
 

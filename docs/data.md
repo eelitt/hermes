@@ -85,6 +85,8 @@ On a new ID commit the mutation and its receipt together before replying. Store 
 
 For the single export per run the file itself is the receipt. Write the frozen Markdown as UTF-8 to a temporary file in the export directory, flush and sync, then publish atomically **without replacing** an existing destination. If already present, compare bytes: identical returns the same path; different returns `invalid_input` without modifying the file. Discard temporary files after use. Never infer success from a temporary file.
 
+Publication uses `os.link` and requires a filesystem that supports hard links. Do not follow a symlink or Windows junction for `exports/` or accept a symlink as a file receipt.
+
 ## Checkpoints
 
 Use `AsyncSqliteSaver` on `checkpoints.db` with synchronous durability between graph steps. The configurable key is `thread_id`, and it equals `runs.id`. Resume continues a pending decision or the next checkpointed step without rebuilding the action list.
