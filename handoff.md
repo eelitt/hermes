@@ -1,16 +1,13 @@
 # Handoff
 
-**Phase 0 not started.** Specification only. No package, `pyproject.toml`, lockfile or tests.
+**Phase 0 complete.** Python 3.12 package, lockfile, CLI help, settings and offline tests are in place. No research commands yet.
 
 ## Next action
 
-Implement the [Phase 0 skeleton](docs/roadmap.md#phase-0--skeleton) using the Phase 0 reading path in [AGENTS.md](AGENTS.md). Stop at that phase's exit criteria.
+Implement [Phase 1: domain and local server](docs/roadmap.md#phase-1--domain-and-local-server) using the Phase 1 reading path in [AGENTS.md](AGENTS.md).
 
-- Blockers: none. Verify OQ-11 before Phase 0 exit.
-- No credentials or live model requests needed.
+- Blockers: none.
 
 ## Latest session · 2026-12-19
 
-Shortened startup guidance, added phase reading paths and archived historical notes. No runtime changes.
-
-Replace this snapshot at session end. Keep current state, next action, blockers and latest result only. The specs in `docs/` take precedence.
+`uv sync`, Ruff, Pyright and all four offline tests passed. OQ-11 resolved: the SQLite saver blocked unregistered model reconstruction with and without `.env`. Call `load_settings()` before checkpoint imports.

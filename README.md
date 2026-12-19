@@ -8,9 +8,21 @@ Hermes is a local research assistant designed to turn a question about stocks or
 [![xAI Grok](https://img.shields.io/badge/xAI-Grok-18181B)](docs/stack-rationale.md#why-xai-grok)
 [![SQLite](https://img.shields.io/badge/SQLite-003B57?logo=sqlite&logoColor=white)](docs/data.md)
 
-**Status: Specification only.** This repository contains the design and test plan. There is no runnable application yet. [Phase 0: Python package and CLI setup](docs/roadmap.md#phase-0--skeleton) is next.
+**Status: Specification.** The [Python package and CLI skeleton](#install) are available. Research commands are not implemented yet.
 
 [Architecture](docs/architecture.md) · [Stack decisions](docs/stack-rationale.md) · [Evaluation](docs/evaluation.md) · [Roadmap](docs/roadmap.md)
+
+## Install
+
+With [uv](https://docs.astral.sh/uv/) and Python 3.12, run from the repository root:
+
+```powershell
+uv sync
+uv run hermes --help
+uv run pytest
+```
+
+CLI help and offline tests need no `.env` or API keys.
 
 ## Example workflow
 

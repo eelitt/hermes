@@ -32,5 +32,6 @@ All sessions below stopped before Phase 0.
 | OQ-6 | 2026-12-19 | xAI only. No Ollama, `langchain-ollama` or `HERMES_LLM_PROVIDER` (D20). |
 | OQ-7 | 2026-12-19 | Keyless CoinGecko `/ping`, `/simple/price`, `/coins/markets`, `/coins/bitcoin` and `/search` returned 200. Demo limit about five calls/minute/IP; 429 maps to `rate_limited`. |
 | OQ-9 | 2026-12-17 | One filtered MCP client, optional EDGAR and read-only GitHub, no proxy or hosted CoinGecko server (D12). |
+| OQ-11 | 2026-12-19 | `tests/test_config.py`: fresh processes with no `.env` and with the template both blocked unregistered model reconstruction through `AsyncSqliteSaver.serde`. False in either source failed before checkpoint import. |
 | OQ-13 | 2026-12-19 | Replay unresolved approved writes by stable ID on resume. Confirmed failures are terminal for that action (D21). |
 | OQ-14 | 2026-12-19 | Reject conflicting crypto IDs without replacing the existing ticker (D22). |

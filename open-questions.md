@@ -4,7 +4,6 @@ No pending owner decisions. Existing specs apply until changed. Only the named p
 
 | Due | ID | Evidence needed |
 | --- | --- | --- |
-| 0 | OQ-11 | Clean process: verify actual strict checkpoint loading with and without `.env`. |
 | 4 | OQ-8 | Windows `uv run`: verify stdio startup, including configured EDGAR and GitHub and one unavailable optional server. |
 | 4 | OQ-12 | Restart tests: one logical write, continuous trace and correct final run row with SQLite checkpoints and receipts. |
 | 7 | OQ-10 | Test overlapping runs on one `MCPAdapter`. Serialize execution until resolved. |

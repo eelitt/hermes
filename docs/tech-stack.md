@@ -40,7 +40,7 @@ Declare `fastmcp` directly even if `langchain[mcp]` already pulls it in. Server 
 - **Crypto.** CoinGecko's public API. On 2026-12-19, keyless calls for ping, price, markets, coin profile, and search returned HTTP 200. CoinGecko documents that keyless pool as about 5 calls a minute per IP and not for production. Send `COINGECKO_API_KEY` as the demo header when it is set. Honor HTTP 429 with the `rate_limited` error code.
 - **Equities.** `yfinance` inside `hermes.servers.market`, used only by the equity tools. No paid market-data SDK.
 - **Two databases.** `data/checkpoints.db` for LangGraph. `data/hermes.db` for the watchlist, notes, write receipts and run rows. See `data.md`.
-- **Checkpoint safety.** Set `LANGGRAPH_STRICT_MSGPACK=true`. On 2026-12-19, installed `langgraph-checkpoint` 4.4.1 read that name: unset left strict mode off, and `true` turned it on. `langgraph-checkpoint-sqlite` 3.2.0 was the saver package beside it. Phase 0 sets the variable from `.env.example`.
+- **Checkpoint safety.** Call `hermes.config.load_settings()` before importing checkpoint code. It rejects false and sets `LANGGRAPH_STRICT_MSGPACK=true` even without `.env`. Verified on 2026-12-19 with `langgraph-checkpoint` 4.4.1 and `langgraph-checkpoint-sqlite` 3.2.0: the SQLite saver returns plain data instead of reconstructing an unregistered model.
 
 `langchain.mcp` is a beta namespace and warns on import. Pin `langchain` in the lockfile after the first green integration test. If `MCPAdapter` or `MCPConfig` renames a field, update `architecture.md` and this file together.
 

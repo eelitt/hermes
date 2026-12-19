@@ -1,0 +1,1 @@
+"""Hermes local market research."""
