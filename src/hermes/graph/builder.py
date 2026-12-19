@@ -1,0 +1,62 @@
+from typing import TYPE_CHECKING, Any, NotRequired, TypedDict
+
+from langchain_core.runnables import RunnableConfig
+from langchain_core.tools import BaseTool
+
+from hermes.config import Settings, load_settings
+from hermes.graph import routing
+from hermes.graph.nodes import actor, analyst, planner, researcher
+from hermes.graph.state import State
+from hermes.llm import get_chat_model
+from hermes.mcp_runtime import READ_TOOLS
+
+if TYPE_CHECKING:
+    from langgraph.checkpoint.base import BaseCheckpointSaver
+    from langgraph.graph.state import CompiledStateGraph
+
+
+class RunInput(TypedDict):
+    goal: str
+    auto_approve: NotRequired[bool]
+
+
+def build_graph(
+    tools: list[BaseTool],
+    checkpointer: "BaseCheckpointSaver | None" = None,
+    *,
+    model: Any = None,
+    settings: Settings | None = None,
+) -> "CompiledStateGraph":
+    defaults = load_settings()
+    from langgraph.graph import END, START, StateGraph
+
+    limits = settings or defaults
+    chat = model if model is not None else get_chat_model(limits)
+    reads = {tool.name: tool for tool in tools if tool.name in READ_TOOLS}
+    if "watchlist_list" not in reads:
+        raise ValueError("Missing watchlist_list")
+
+    async def plan(state: State, config: RunnableConfig) -> dict:
+        return await planner.planner(
+            state, chat, list(reads), config.get("configurable", {})["thread_id"]
+        )
+
+    async def research(state: State) -> dict:
+        return await researcher.researcher(state, chat, reads, limits)
+
+    async def analyze(state: State, config: RunnableConfig) -> dict:
+        return await analyst.analyst(
+            state, chat, limits, config.get("configurable", {})["thread_id"]
+        )
+
+    graph = StateGraph(State, input_schema=RunInput)
+    graph.add_node("planner", plan)
+    graph.add_node("researcher", research)
+    graph.add_node("analyst", analyze)
+    graph.add_node("actor", actor.actor)
+    graph.add_edge(START, "planner")
+    graph.add_conditional_edges("planner", routing.after_planner, ["researcher", "actor", END])
+    graph.add_conditional_edges("researcher", routing.after_researcher, ["analyst", END])
+    graph.add_conditional_edges("analyst", routing.after_analyst, ["researcher", "actor", END])
+    graph.add_edge("actor", END)
+    return graph.compile(checkpointer=checkpointer)

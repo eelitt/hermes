@@ -1,0 +1,177 @@
+import asyncio
+import json
+from copy import deepcopy
+from typing import Any
+
+from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
+from langchain_core.tools import BaseTool, ToolException
+from langchain_core.utils.function_calling import convert_to_openai_tool
+
+from hermes.config import Settings
+from hermes.graph import prompts
+from hermes.graph.nodes.evidence import gap, identities, membership, project
+from hermes.graph.routing import (
+    CRYPTO,
+    EQUITY,
+    MAX_TURNS,
+    Key,
+    attempts,
+    keys,
+    outstanding,
+)
+from hermes.graph.state import Plan, ResearchNote, State
+
+
+def _schema(tool: BaseTool) -> dict:
+    schema = deepcopy(convert_to_openai_tool(tool))
+    params = schema["function"]["parameters"]
+    params["properties"]["step_id"] = {"type": "string", "description": "Plan step for routing"}
+    return schema
+
+
+def _key(plan: Plan, name: str, args: dict, notes: list[ResearchNote]) -> Key:
+    hint = args.pop("step_id", None)
+    asset = None
+    if name in CRYPTO:
+        asset = args.get("coin_id")
+    elif name in EQUITY:
+        asset = str(args.get("symbol", "")).upper()
+    candidates = [s for s in plan.steps if name in s.tool_names and (hint is None or s.id == hint)]
+    matches = [s for s in candidates if (s.id, name, asset) in keys(s)]
+    if (
+        not matches
+        and name in CRYPTO
+        and asset
+        and any(n.tool == "crypto_search" and n.metadata.get("coin_id") == asset for n in notes)
+    ):
+        matches = [s for s in candidates if s.asset is None]
+        if len(matches) == 1:
+            matches[0].asset = asset
+    return (matches[0].id if len(matches) == 1 else "unplanned", name, asset)
+
+
+async def _invoke(tool: BaseTool, args: dict, timeout: float) -> dict:
+    try:
+        async with asyncio.timeout(timeout):
+            result = await tool.ainvoke(
+                {"type": "tool_call", "name": tool.name, "id": "read", "args": args}
+            )
+        if isinstance(result, ToolMessage):
+            if result.status == "error":
+                return {"ok": False}
+            if isinstance(result.artifact, dict) and "structured_content" in result.artifact:
+                return result.artifact["structured_content"]
+            if isinstance(result.content, str):
+                return json.loads(result.content)
+        return result if isinstance(result, dict) else {"ok": False}
+    except TimeoutError:
+        return {"ok": False, "error": {"code": "timeout"}}
+    except (ToolException, ValueError, OSError, RuntimeError):
+        return {"ok": False, "error": {"code": "upstream"}}
+
+
+async def researcher(
+    state: State, model: Any, reads: dict[str, BaseTool], settings: Settings
+) -> dict:
+    assert state["plan"] is not None
+    plan = state["plan"].model_copy(deep=True)
+    previous = state.get("notes", [])
+    notes = previous.copy()
+    used, turns = state["reads_used"], state["research_turns_used"]
+    limit = settings.max_tool_calls
+
+    async def dispatch(key: Key, args: dict) -> None:
+        nonlocal used
+        used += 1
+        result = await _invoke(reads[key[1]], args, settings.tool_timeout_seconds)
+        notes.extend(project(key, args, result))
+
+    watch_step = next(
+        (s.id for s in plan.steps if "watchlist_list" in s.tool_names),
+        plan.steps[0].id if plan.steps else "watchlist",
+    )
+    watch = (watch_step, "watchlist_list", None)
+    if used < limit and not any(
+        n.source.startswith("watchlist:") or "tool=watchlist_list " in n.claim for n in notes
+    ):
+        await dispatch(watch, {})
+
+    bound = model.bind_tools([_schema(tool) for tool in reads.values()])
+    while used < limit and turns < MAX_TURNS:
+        context = {
+            "plan": plan.model_dump(),
+            "outstanding": outstanding(plan, notes),
+            "receipts": [n.metadata["receipt"] for n in notes if "receipt" in n.metadata],
+            "reads_left": limit - used,
+            "turns_left": MAX_TURNS - turns,
+        }
+        turns += 1
+        try:
+            async with asyncio.timeout(settings.model_timeout_seconds):
+                response = await bound.ainvoke(
+                    [
+                        SystemMessage(content=prompts.researcher(settings)),
+                        HumanMessage(content=state["goal"]),
+                        HumanMessage(content=json.dumps(context)),
+                    ]
+                )
+        except TimeoutError:
+            notes.append(gap(("researcher", "model", None), "timeout"))
+            continue
+        if not response.tool_calls:
+            break
+        for call in response.tool_calls:
+            if used >= limit:
+                break
+            name, args = call["name"], dict(call["args"])
+            if name not in reads:
+                notes.append(gap(("unplanned", name, None), "disallowed"))
+                continue
+            if name in CRYPTO + EQUITY:
+                field = "coin_id" if name in CRYPTO else "symbol"
+                if not isinstance(args.get(field), str) or not args[field]:
+                    notes.append(gap(("unplanned", name, None), "invalid_input"))
+                    continue
+            key = _key(plan, name, args, notes)
+            await dispatch(key, args)
+
+    missing = []
+    for item in identities(notes).values():
+        if not item.get("symbol"):
+            continue
+        key_data = {"asset_type": item["asset_type"], "symbol": item["symbol"]}
+        if key_data not in missing and not membership(notes, item["asset_type"], item["symbol"])[0]:
+            missing.append(key_data)
+    if missing and used < limit:
+        await dispatch(watch, {"keys": missing})
+
+    latest = attempts(notes)
+    for step in plan.steps:
+        planned = keys(step)
+        absent = [key for key in planned if key not in latest]
+        for key in absent:
+            if not any(
+                (n.step_id, n.tool, n.requested_asset) == key and n.code == "not_called"
+                for n in notes
+            ):
+                notes.append(gap(key, "not_called"))
+        done = (
+            not absent
+            if planned
+            else any(
+                n.step_id == step.id and n.kind == "fact" and "receipt" not in n.metadata
+                for n in notes
+            )
+        )
+        step.status = "done" if done else "skipped"
+    if used >= limit:
+        notes.append(gap(("researcher", "reads", None), "budget_exhausted"))
+    if turns >= MAX_TURNS:
+        notes.append(gap(("researcher", "turns", None), "budget_exhausted"))
+    return {
+        "plan": plan,
+        "notes": notes[len(previous) :],
+        "research_rounds": state["research_rounds"] + 1,
+        "reads_used": used,
+        "research_turns_used": turns,
+    }

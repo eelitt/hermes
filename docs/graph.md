@@ -15,6 +15,8 @@ The researcher may keep a private message list inside the node to run its tool l
 
 `build_graph(tools, checkpointer)` lives in `hermes.graph.builder`. It receives already classified tools. It does not open MCP connections itself. `hermes.runs` owns the adapter lifespan and passes tools in.
 
+Pass unprefixed tool names and invoke with `goal` in the input and `thread_id` in `configurable`. Tests inject `model` and `settings` by keyword. Phase 3 stops after the actor prepares the first record: `analysis.actions` holds all proposals and `actions` holds the prepared record. No write is dispatched. Phase 4 adds the approval and execution loop below.
+
 ## Routing
 
 ```mermaid
@@ -177,6 +179,8 @@ Bind the read-only tools to the chat model. Python writes the notes. There is no
 On the first research round, before the model loop, Python calls `watchlist_list` with the default limit when the remaining tool budget allows that call. The call uses the same projection, receipt, timeout, and `tool.started` / `tool.finished` events as a model-requested call, and it counts toward `HERMES_MAX_TOOL_CALLS`. Its `step_id` is the step that lists `watchlist_list`, otherwise the first step id, otherwise `watchlist`. A later round skips this call when a stored note has a `watchlist:` source or a gap claim names `watchlist_list`.
 
 Key attempts by `(step_id, tool, requested_asset)`, using the dispatched `coin_id` or uppercase `symbol`, null for non-asset reads. Match the planned tool and asset, not just the first occurrence of the tool. For ambiguous matches require a step ID in the researcher's routing metadata (strip it before dispatch); unmatched reads use a separate unplanned ID and satisfy no step. Keep returned identity separate. This checks coverage, not whether the provider answered for the right asset.
+
+The model-facing tool schema adds an optional `step_id` argument. Reserve `unplanned` for unmatched calls. For discovery, a planned crypto lookup with a null asset binds to a `coin_id` selected from earlier `crypto_search` matches.
 
 Every dispatch, even a timeout or failure, produces one attempt record: a gap on failure or a fact with source `attempt:{name}` and claim `tool={name} code=ok` on success. Keep the key, outcome code and compact receipt in note metadata. Attempt markers never become facts in a brief or enter the analyst message. Undispatched requests, model timeouts and `not_called` gaps are not attempts.
 
