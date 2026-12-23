@@ -10,6 +10,8 @@ import typer
 from pydantic import ValidationError
 
 from hermes.config import load_settings
+from hermes.observability import read_trace
+from hermes.pricing import TICKS
 from hermes.runs import HermesError, run, validate_thread
 
 app = typer.Typer(add_completion=False)
@@ -37,6 +39,23 @@ def _summary(data: dict, path: Path) -> None:
         f"Tokens: estimated prompt {data['estimate']['prompt_tokens']}, "
         f"actual prompt {usage['prompt_tokens']}, completion {usage['completion_tokens']}"
     )
+    cost = data.get("cost")
+    if data.get("history_incomplete"):
+        typer.echo("Incomplete trace history. Totals cover known calls only.")
+    if cost and data.get("trace_version") == 2:
+        actual = f"${cost['actual_ticks'] / TICKS:.10f}" if cost["reported_calls"] else "n/a"
+        estimate = f"${cost['estimated_ticks'] / TICKS:.10f}" if cost["estimated_calls"] else "n/a"
+        known = (
+            f"${cost['known_ticks'] / TICKS:.10f}" if cost["known_ticks"] is not None else "unknown"
+        )
+        typer.echo(
+            f"USD: known {known}, actual {actual}, estimated {estimate}, "
+            f"unpriced {cost['unpriced']}/{cost['calls']}"
+        )
+        if cost["usage_incomplete"]:
+            typer.echo("Partial token usage")
+    else:
+        typer.echo("Cost unavailable")
     if data.get("error"):
         typer.echo(f"Error: {data['error']}")
     plan = data.get("plan") or {}
@@ -153,7 +172,7 @@ def trace(thread_id: str) -> None:
     try:
         validate_thread(thread_id)
         path = load_settings().data_dir / "runs" / f"{thread_id}.json"
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = read_trace(path)
     except (HermesError, OSError, ValueError) as exc:
         typer.echo("Invalid thread ID or unreadable trace", err=True)
         raise typer.Exit(1) from exc
@@ -165,7 +184,25 @@ def trace(thread_id: str) -> None:
         )
         if entry.get("schema_error"):
             typer.echo(f"Schema error: {entry['schema_error']}")
+    spans = data.get("spans", [])
+    sequence = {s["id"]: s["sequence"] for s in spans}
+    for span in spans:
+        if span["kind"] in ("model", "tool"):
+            ticks = span.get("cost_ticks")
+            price = "unknown" if ticks is None else f"${ticks / TICKS:.10f} {span['pricing']}"
+            detail = f"tokens {span.get('prompt_tokens')}/{span.get('completion_tokens')}"
+            if span["kind"] == "tool":
+                detail = (
+                    f"model #{sequence[span['model_id']]}"
+                    if span.get("model_id")
+                    else span["source"]
+                )
+            typer.echo(
+                f"#{span['sequence']} {span['name']} {span['status']} "
+                f"{span.get('duration_ms')} ms {price} "
+                f"{detail}"
+            )
     for call in data["tool_calls"]:
         if not call["ok"]:
-            typer.echo(f"Failed tool: {call['name']} ({call['error_code']})")
+            typer.echo(f"Failed tool: {call['name']} ({call.get('error_code')})")
     typer.echo(f"Checker: {json.dumps(data['checker'])}")

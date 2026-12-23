@@ -51,6 +51,12 @@ _OWNED = {
 }
 
 
+def tool_server(name: str) -> str:
+    return next(
+        (server for server, names in _OWNED.items() if name in names), name.partition("_")[0]
+    )
+
+
 def filter_tools(tools: Iterable[BaseTool]) -> list[BaseTool]:
     kept = []
     for tool in tools:

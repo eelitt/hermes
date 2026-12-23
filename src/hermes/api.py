@@ -23,7 +23,7 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from hermes import runs
+from hermes import observability, runs
 from hermes.config import Settings
 from hermes.domain import db
 
@@ -43,6 +43,7 @@ MESSAGES = {
     "approval_mismatch": (409, "This decision does not match the pending action."),
     "queue_full": (409, "The run queue is full."),
     "not_resumable": (409, "Only stopped runs can resume."),
+    "trace_blocked": (409, "Could not preserve damaged trace. Check file access."),
     "not_cancellable": (409, "The run has already finished."),
 }
 
@@ -79,7 +80,7 @@ class Guard:
             ):
                 error = "forbidden_origin"
             elif (
-                scope["path"].startswith("/runs")
+                scope["path"].startswith(("/runs", "/observability", "/evaluations"))
                 and request.cookies.get("hermes_token") != self.token
                 and headers.get("authorization") != f"Bearer {self.token}"
             ):
@@ -205,7 +206,10 @@ class Operator:
             if key in self.cancelling:
                 runs.terminate(self.settings, self.history[key])
         elif exc := task.exception():
-            runs.terminate(self.settings, self.history[key], exc)
+            if isinstance(exc, runs.TraceBlocked):
+                self.history[key].update(preservation_failed=True, error=str(exc))
+            else:
+                runs.terminate(self.settings, self.history[key], exc)
         else:
             self.history[key] = task.result()
         self.publish(key)
@@ -316,7 +320,12 @@ def create_app(
             return Response(status_code=405)
         decision = await body(request) if action == "approval" else {}
         snap = op.snapshot(key)
+        if mutation and op.history[key].get("preservation_failed"):
+            raise Problem("trace_blocked")
         match action:
+            case "trace":
+                result = observability.run_view(settings.data_dir, op.history[key])
+                return JSONResponse(result, headers={"Cache-Control": "no-store"})
             case "events":
                 return StreamingResponse(
                     op.events(key),
@@ -362,12 +371,41 @@ def create_app(
                 raise Problem("not_found")
         return JSONResponse(snap)
 
+    async def metrics(request: Request) -> Response:
+        filters = dict(request.query_params)
+        if filters.get("days", "7") not in {"1", "7", "30", "all"}:
+            raise Problem("invalid_input")
+        op: Operator = request.app.state.operator
+        result = await asyncio.to_thread(
+            observability.operations, settings.data_dir, op.history.copy(), filters
+        )
+        return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+    async def evaluations(request: Request) -> Response:
+        key = request.path_params.get("key")
+        diagnostics = {}
+        result = await asyncio.to_thread(
+            observability.evaluations, settings.data_dir, key, diagnostics
+        )
+        if key and not result:
+            raise Problem("not_found")
+        return JSONResponse(
+            result,
+            headers={
+                "Cache-Control": "no-store",
+                "X-Hermes-Unreadable-Reports": str(diagnostics.get("unreadable", 0)),
+            },
+        )
+
     async def problem(request: Request, exc: Exception) -> Response:
         assert isinstance(exc, Problem)
         return exc.response()
 
     routes: list[Route | Mount] = [
         Route("/", index),
+        Route("/observability/metrics", metrics),
+        Route("/evaluations", evaluations),
+        Route("/evaluations/{key}", evaluations),
         Route("/runs", collection, methods=["GET", "POST"]),
         Route("/runs/{key}", detail),
         Route("/runs/{key}/{action}", detail, methods=["GET", "POST"]),

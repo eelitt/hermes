@@ -265,6 +265,8 @@ async def test_startup_reconciliation_reject_and_cancel(settings: Settings) -> N
             rows = {r["id"]: r for r in (await c.get("/runs")).json()}
             assert rows[missing]["stage"] == "failed"
             assert rows[done]["stage"] == "done"
+            automatic = (await c.get(f"/runs/{done}/trace")).json()["spans"]
+            assert sum(s.get("mode") == "automatic" for s in automatic) == 2
             assert rows[done]["artifact_path"] == completed["artifact_path"]
             assert rows[pending]["pending_interrupt"] == paused["pending"]
             path = f"/runs/{pending}"
@@ -280,6 +282,9 @@ async def test_startup_reconciliation_reject_and_cancel(settings: Settings) -> N
             assert not (root / "exports" / f"{pending}.md").exists()
         async with api(settings, tools, model) as c:
             assert (await c.get(path)).json()["stage"] == "cancelled"
+            history = (await c.get(f"{path}/trace")).json()["spans"]
+            decisions = [s["status"] for s in history if s["kind"] == "approval"]
+            assert decisions == ["rejected", "cancelled"]
             assert not model.calls
 
 

@@ -337,6 +337,54 @@ uv run hermes resume nvda-demo
 
 ---
 
+## Inspect costs and execution
+
+Build the [operator UI](#run-the-operator-ui) first. To try the dashboards without API keys, run this from the repository root.
+
+```powershell
+uv run python tests/observability_demo.py
+```
+
+Open [the temporary demo](http://127.0.0.1:8766), switch to **Admin** and select **Operations → demo**. Expand the planner retry, inspect the failed quote under **Issues**, then find the successful quote in round two. **Approvals** shows two scripted responses through the manual approval path, including the report export. Under **Evaluations**, compare the latest report with the preceding one and open `demo-watch`. The synthetic regression simulates a missing stored watch. Stop with Ctrl+C to discard the temporary data. Use the regular operator for new research.
+
+The comparison also shows a recovered task and tasks present in only one report. Open `demo-added` to see incomplete history and partial totals. Unknown coverage suppresses cost deltas.
+
+For your own runs, choose **Admin → Execution trace** or run `uv run hermes trace THREAD_ID`. A tool links to its requesting model call and shows its direct fee. Model usage is charged once even if the response requested several tools. **Operations** shows confirmed success rates, uncertain writes, research depth, approvals, latency and cost coverage. **Evaluations** reads saved golden reports without starting a paid evaluation.
+
+If a trace is damaged, the runner preserves its bytes in a private `.corrupt` file before rebuilding available history. Pending actions still follow the saved checkpoint. If preservation fails, check access to the run directory and restart the operator or retry CLI resume. Keep backups private.
+
+Hermes uses [Grok's reported request charge](https://docs.grok.com/developers/cost-tracking) when available. For estimates, copy [pricing.example.json](pricing.example.json) to a local file, replace the illustrative rates and model name, and set `HERMES_PRICING_FILE` to its path. Model prices are USD per million tokens. Tool prices are USD per invocation. Check unpriced counts before treating a known subtotal as total spend. Older traces lack some details.
+
+### Optional OpenTelemetry export
+
+Start an OpenTelemetry Collector with the following local configuration, for example with `otelcol --config collector.yaml`. The debug exporter prints received spans in the collector terminal.
+
+```yaml
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 127.0.0.1:4318
+exporters:
+  debug:
+    verbosity: detailed
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      exporters: [debug]
+```
+
+Run Hermes with the optional dependencies and explicit opt-in.
+
+```powershell
+$env:HERMES_OTEL_ENABLED = "true"
+$env:OTEL_EXPORTER_OTLP_TRACES_ENDPOINT = "http://127.0.0.1:4318/v1/traces"
+uv run --group observability hermes serve
+```
+
+Start a normal research run and match the trace ID in Admin to the collector output. A compatible Jaeger OTLP/HTTP endpoint also works. Only operation metadata leaves Hermes through this exporter. Keep any authentication headers in the environment. Golden evaluation export requires the additional `HERMES_OTEL_EVAL_ENABLED=true` setting. Both export flags default to false. Run `uv run --group observability pytest` for the offline exporter checks.
+
 ## Run the evaluation suite
 
 The repository includes five live golden tasks covering crypto research, equity research, watchlist actions, and scope enforcement.

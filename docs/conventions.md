@@ -1,6 +1,6 @@
 # Conventions
 
-Owner: day-to-day implementation rules. Last updated: 2026-12-19.
+Owner: day-to-day implementation rules. Last updated: 2026-12-23.
 
 For coding workflow follow [CLAUDE.md](../CLAUDE.md).
 
@@ -54,7 +54,17 @@ uv run pytest
 
 Use `uv run ruff format` for formatting. Keep `uv run pytest -m live` separate from offline checks. See [test requirements](evaluation.md#unit-tests-that-must-exist).
 
+## Phase 8 configuration
+
+`HERMES_PRICING_FILE` optionally names a JSON file like [pricing.example.json](../pricing.example.json). Use exact model names with USD per million `input`, optional `cached_input` (defaults to input) and `output` tokens. Tool rates are USD per dispatch. Rates must be finite and nonnegative. Missing or invalid pricing leaves the affected charge unknown.
+
+Validate each rate on load. Warn once per invalid entry using the group and one-based position, keeping names and values private. Retain valid rates.
+
+Set `HERMES_OTEL_ENABLED=true` to enable OTLP/HTTP with the `observability` dependency group. Golden runs additionally require `HERMES_OTEL_EVAL_ENABLED=true`. Both default to false. Support `OTEL_SERVICE_NAME` (hermes), `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` and `OTEL_EXPORTER_OTLP_TRACES_HEADERS` from environment or .env. Keep headers private. See the [transport boundary](architecture.md#observability-boundary).
+
 ## CLI surface
+
+`run`, `resume` and `trace` include known, reported and estimated USD charges, unpriced call counts and incomplete usage warnings. `trace` adds per-call diagnostics and links tool calls to the requesting model sequence.
 
 Prefix the commands below with `uv run`, e.g. `uv run hermes run "Compare bitcoin and ethereum as a one-week watch."`
 

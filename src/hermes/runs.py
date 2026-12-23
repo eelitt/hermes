@@ -5,6 +5,7 @@ import json
 import os
 import re
 import sqlite3
+import uuid
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import AsyncExitStack, asynccontextmanager, contextmanager, nullcontext
 from dataclasses import dataclass
@@ -29,6 +30,10 @@ from hermes.tracing import Trace
 
 class HermesError(Exception):
     """Expected failure safe to display at the command line."""
+
+
+class TraceBlocked(HermesError):
+    """Keep the original file and durable run status intact until recovery is possible."""
 
 
 def validate_thread(thread_id: str) -> None:
@@ -206,6 +211,7 @@ def _reconcile(trace: Trace, snapshot: Any) -> dict | None:
     )
     if status in ("completed", "failed"):
         data["finished_at"] = snapshot.created_at or datetime.now(UTC).isoformat()
+    trace.approvals(pending)
     return pending
 
 
@@ -250,6 +256,56 @@ class Session:
     history: dict[str, dict]
 
 
+def _restore(settings: Settings, row: sqlite3.Row) -> Trace:
+    """Called under the runner lock. Never overwrite an unpreserved trace."""
+    key = row["id"]
+    blocked = False
+    try:
+        return Trace.restore(settings, key)
+    except FileNotFoundError:
+        pass
+    except ValueError:
+        path = settings.data_dir / "runs" / f"{key}.json"
+        try:
+            with path.with_suffix(f".{uuid.uuid4().hex}.corrupt").open("xb") as backup:
+                backup.write(path.read_bytes())
+                backup.flush()
+                os.fsync(backup.fileno())
+        except OSError:
+            blocked = True
+    except OSError:
+        blocked = True
+    trace = Trace(settings, key, row["goal"], [])
+    trace.rebuilt = True
+    usage = {k: row[k] for k in ("prompt_tokens", "completion_tokens")}
+    trace.data.update(
+        history_incomplete=True,
+        started_at=row["created_at"],
+        finished_at=row["finished_at"],
+        status=row["status"],
+        artifact_path=row["artifact_path"],
+        usage_baseline=usage.copy(),
+        usage=usage,
+        llm={"provider": "grok", "model": "unknown"},
+        estimate={"prompt_tokens": None},
+    )
+    if blocked:
+        trace.data["preservation_failed"] = True
+        trace.data["error"] = "Could not preserve damaged trace. Check file access before resuming."
+    return trace
+
+
+def _restore_row(settings: Settings, key: str) -> Trace:
+    with db.connect(settings.data_dir) as conn:
+        row = conn.execute("SELECT * FROM runs WHERE id=?", (key,)).fetchone()
+    if row is None:
+        raise HermesError("Unknown thread")
+    trace = _restore(settings, row)
+    if trace.data.get("preservation_failed"):
+        raise TraceBlocked(trace.data["error"])
+    return trace
+
+
 @asynccontextmanager
 async def serving(settings: Settings, tools: list[BaseTool] | None) -> AsyncIterator[Session]:
     load_settings()
@@ -265,18 +321,27 @@ async def serving(settings: Settings, tools: list[BaseTool] | None) -> AsyncIter
             for row in rows:
                 key = row["id"]
                 validate_thread(key)
-                try:
-                    trace = Trace.restore(settings, key)
-                except FileNotFoundError:
-                    trace = Trace(settings, key, row["goal"], sorted(READ_TOOLS))
-                if row["status"] in ("running", "interrupted"):
+                trace = _restore(settings, row)
+                history[key] = trace.data
+                trace.data["created_at"] = row["created_at"]
+                if trace.data.get("preservation_failed"):
+                    continue
+                active = row["status"] in ("running", "interrupted")
+                if active:
                     snapshot = await inspector.aget_state({"configurable": {"thread_id": key}})
                     _reconcile(trace, snapshot)
-                    trace.save()
-                    _update_row(root, trace.data)
                 else:
                     trace.data.update(status=row["status"], artifact_path=row["artifact_path"])
-                history[key] = trace.data
+                if active or trace.rebuilt:
+                    try:
+                        trace.save()
+                    except OSError:
+                        trace.data.update(
+                            preservation_failed=True, error="Unable to save recovered trace."
+                        )
+                        continue
+                    if active:
+                        _update_row(root, trace.data)
             gaps = []
             if tools is None:
                 tools, gaps = await stack.enter_async_context(open_tools(settings))
@@ -290,10 +355,16 @@ def enqueue(settings: Settings, key: str, goal: str) -> dict:
 
 
 def terminate(settings: Settings, data: dict, exc: BaseException | None = None) -> None:
-    try:
-        trace = Trace.restore(settings, data["id"])
+    if data.get("preservation_failed"):
+        return
+    if (settings.data_dir / "runs" / f"{data['id']}.json").exists():
+        try:
+            trace = _restore_row(settings, data["id"])
+        except HermesError as error:
+            data.update(preservation_failed=True, error=str(error))
+            return
         data.update(trace.data)
-    except FileNotFoundError:
+    else:
         trace = Trace(settings, data["id"], data["goal"], [])
     trace.data = data
     error = str(exc) if isinstance(exc, HermesError) else f"Run failed: {type(exc).__name__}"
@@ -304,6 +375,7 @@ def terminate(settings: Settings, data: dict, exc: BaseException | None = None) 
         next_node=None,
         finished_at=datetime.now(UTC).isoformat(),
     )
+    trace.approvals()
     trace.save()
     _update_row(settings.data_dir, data)
 
@@ -337,23 +409,21 @@ async def run(
             if not settings.xai_api_key or not settings.llm_model:
                 raise HermesError("Missing XAI_API_KEY or HERMES_LLM_MODEL")
             model = get_chat_model(settings)
-        saved_goal = (
-            session.history[thread_id]["goal"] if session else _start(root, thread_id, goal)
-        )
+        if not session:
+            _start(root, thread_id, goal)
         async with AsyncExitStack() as stack:
             saver = session.saver if session else await _saver(stack, root)
             pending = None
             command: Any = None
             if goal is None:
-                try:
-                    trace = Trace.restore(settings, thread_id)
-                except FileNotFoundError:
-                    # A process may have died between inserting the row and its first checkpoint.
-                    trace = Trace(settings, thread_id, saved_goal, sorted(READ_TOOLS))
+                trace = _restore_row(settings, thread_id)
                 inspector = build_graph([], saver, settings=settings)
                 snapshot = await inspector.aget_state(config)
                 pending = _reconcile(trace, snapshot)
-                trace.save()
+                try:
+                    trace.save()
+                except OSError as exc:
+                    raise TraceBlocked("Unable to save recovered trace.") from exc
                 _update_row(root, trace.data)
                 if trace.data["status"] in ("failed", "completed"):
                     return trace.data
@@ -375,6 +445,7 @@ async def run(
                 except Exception as exc:
                     if goal is not None:
                         trace = Trace(settings, thread_id, goal, sorted(READ_TOOLS))
+                        trace.end(trace.begin("run", "startup"), "failed", error_code="mcp_startup")
                         trace.data.update(
                             status="failed",
                             error="MCP startup failed",
@@ -415,15 +486,18 @@ async def run(
                     trace.save()
                     _update_row(root, data)
                     try:
-                        async for checkpoint in graph.astream(
-                            command, config, stream_mode="checkpoints", durability="sync"
-                        ):
-                            _snapshot(trace, checkpoint["values"])
-                            if checkpoint["next"]:
-                                data["next_node"] = checkpoint["next"][0]
-                            trace.save()
-                            if checkpointed:
-                                checkpointed(data)
+                        with trace.executing():
+                            async for checkpoint in graph.astream(
+                                command, config, stream_mode="checkpoints", durability="sync"
+                            ):
+                                _snapshot(trace, checkpoint["values"])
+                                trace.approvals()
+                                if checkpoint["next"]:
+                                    data["next_node"] = checkpoint["next"][0]
+                                trace.save()
+                                if checkpointed:
+                                    checkpointed(data)
+                            pending = _reconcile(trace, await graph.aget_state(config))
                     except UncertainWrite as exc:
                         data["error"] = f"Uncertain write {exc}; resume this thread to retry"
                         break
@@ -446,7 +520,6 @@ async def run(
                         _reconcile(trace, await graph.aget_state(config))
                         data["error"] = f"Run stopped: {type(exc).__name__}"
                         break
-                    pending = _reconcile(trace, await graph.aget_state(config))
                     if not pending:
                         break
                     trace.event(

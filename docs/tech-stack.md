@@ -1,6 +1,6 @@
 # Tech stack
 
-Owner: languages, libraries, and rejected options. Last updated: 2026-12-19.
+Owner: languages, libraries, and rejected options. Last updated: 2026-12-23.
 
 Implement from this file. Add a decision-log row before substituting a library.
 
@@ -106,3 +106,5 @@ Declare `fastmcp` directly even if `langchain[mcp]` already pulls it in. Server 
 | D25 | 2026-12-19 | Use an OS file lock per CLI thread to serialize decisions across processes. The OS releases it after a crash. Use FastMCP `ClientGroup` under one `MCPAdapter` to preserve server identity for tool filtering. |
 | D26 | 2026-12-19 | Coordinate CLI and serve startup with an OS lock in the data directory so reconciliation cannot take over an active CLI thread. Keep one executing graph per server. |
 | D27 | 2026-12-19 | Bundle Inter and Newsreader via `@fontsource-variable/inter` and `@fontsource-variable/newsreader` so the operator page makes no remote font requests. |
+| D28 | 2026-12-23 | Phase 8 keeps versioned JSON spans and derives local dashboards from them to preserve offline recovery. Use integer Grok USD ticks for exact accounting. Optional `opentelemetry-sdk` and `opentelemetry-exporter-otlp-proto-http` send only allowlisted metadata to a collector without a required account. |
+| D29 | 2026-12-23 | Phase 8.1 preserves damaged traces before rebuilding from checkpoints and run rows under the runner lock. Mark missing history explicitly so recovery keeps durable approvals without inventing calls or costs. |

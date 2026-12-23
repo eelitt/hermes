@@ -48,17 +48,17 @@ def build_graph(
             return await planner.planner(state, chat(), list(reads))
 
     async def research(state: State) -> dict:
-        with node("researcher"):
+        with node("researcher", research_round=state["research_rounds"] + 1):
             return await researcher.researcher(state, chat(), reads, limits)
 
     async def analyze(state: State, config: RunnableConfig) -> dict:
-        with node("analyst"):
+        with node("analyst", research_round=state["research_rounds"]):
             return await analyst.analyst(
                 state, chat(), limits, config.get("configurable", {})["thread_id"]
             )
 
     async def act(state: State, config: RunnableConfig) -> dict:
-        with node("actor"):
+        with node("actor", phase=state["actor_step"]):
             return await actor.actor(
                 state,
                 writes,

@@ -97,7 +97,7 @@ async def researcher(
         n.metadata["request_id"] for n in notes if n.code == "ok" and "request_id" in n.metadata
     }
 
-    async def dispatch(key: Key, args: dict) -> None:
+    async def dispatch(key: Key, args: dict, model_id: str | None = None) -> None:
         nonlocal used
         # Search terms and exact membership keys matter even when the plan key is identical.
         normalized = args
@@ -110,7 +110,9 @@ async def researcher(
         if request_id in successful:
             return
         used += 1
-        with tool_call(key[1], research_round=state["research_rounds"] + 1) as call:
+        with tool_call(
+            key[1], step_id=key[0], model_id=model_id, research_round=state["research_rounds"] + 1
+        ) as call:
             result = await _invoke(reads[key[1]], args, settings.tool_timeout_seconds)
             ok = bool(result.get("ok"))
             code = None if ok else (result.get("error") or {}).get("code") or "upstream"
@@ -173,7 +175,7 @@ async def researcher(
                     notes.append(gap(("unplanned", name, None), "invalid_input"))
                     continue
             key = _key(plan, name, args, notes)
-            await dispatch(key, args)
+            await dispatch(key, args, call_info.get("span_id"))
         if used == before:
             break
 

@@ -1,0 +1,6 @@
+{
+  "models": {
+    "example-model": {"input": "1.25", "cached_input": "0.25", "output": "5"}
+  },
+  "tools": {"search_web": "0.005"}
+}

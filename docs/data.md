@@ -1,6 +1,6 @@
 # Data
 
-Owner: SQLite schema, checkpoints, traces, and export format. Last updated: 2026-12-19.
+Owner: SQLite schema, checkpoints, traces, and export format. Last updated: 2026-12-23.
 
 ## Files
 
@@ -97,6 +97,23 @@ Keep checkpoint writes on this file only. Do not point the saver at `hermes.db`.
 Use a strict `JsonPlusSerializer` with the graph payload classes explicitly allowed for the runner's saver. Never change the global serializer to accept arbitrary classes.
 
 ## Trace
+
+Phase 8.1 adds optional fields to version 2. `history_incomplete` marks a rebuilt trace. `usage_baseline` holds the surviving run-row counts before new calls, which are added once. A missing model identity is shown as unknown. Leave missing counts null. If the provider supplies raw usage, require each raw count before accepting the normalized value, including explicit zero. Otherwise use available normalized usage. An actual charge remains valid with partial usage. Estimates require both counts.
+
+`cost.coverage_incomplete` means the invocation denominator is unavailable for legacy or rebuilt history. Retain legacy node flags in `usage_incomplete`. Timelines expose `known_active_ms` for measured segments and `timing_incomplete` for unknown durations or missing history. Leave `active_ms` null when partial. Recovered approval waits require the original interrupt start and checkpointed decision time. Leave the duration unknown when either is missing.
+
+New files use `trace_version: 2` and preserve the original fields shown below. Store UTC `started_at`, `spans` in invocation order and a `cost` summary. Each span has an opaque ID, parent ID, sequence, kind, name, timestamps, status and duration in milliseconds when known. Record starts before dispatch. Leave incomplete attempts interrupted on recovery. Preserve legacy files and show only recoverable details.
+
+| Kind | Details |
+| --- | --- |
+| `run` | One execution segment per graph start or continuation. Waiting for approval occurs between segments. |
+| `node` | Attempt, research round or actor phase, usage, cost and schema retry marker |
+| `model` | Structured or research call, model, input/output counts, optional cached and reasoning details, failure and direct cost |
+| `tool` | Server, read/write access, source, requesting `model_id` where applicable, step, round, action ID, outcome and direct fee |
+| `approval` | One per action ID. Resolve the wait from the checkpointed manual or automatic decision. A cancelled wait has no decision. |
+| `checker` | Counts and demotion reasons for this invocation |
+
+`nodes` and `tool_calls` reference the corresponding span with `span_id`. Sum direct model and tool charges once. Node rollups and model links do not incur additional charges. Store integer USD ticks (10 billion per dollar). Prefer a nonnegative provider `cost_in_usd_ticks`, including zero. Otherwise estimate from reported tokens using the matching model card. Subtract cache reads from input before charging the cached rate. Normalized output already includes reported reasoning. Keep the applied rates with the estimate. Local tools have zero direct fees. Unpriced external calls have null cost. Report actual and estimated ticks, known subtotal, coverage counts and incomplete usage separately.
 
 `hermes.runs` atomically replaces `data/runs/<run-id>.json` after each finished call, checkpoint, interrupt and stop. Reload it before resuming. Keep earlier node attempts, calls, model identity, checker counts and usage; append new attempts once and derive totals from the combined history. Each write attempt includes `action_id`. The checkpoint wins for action status and cursor. A lost reply is not evidence of failure; record uncertainty until replay resolves it.
 
@@ -208,5 +225,7 @@ When `briefs` is not empty, `## Evidence` has one `### {symbol}` block per brief
 `## Risks` lists the risks from briefs whose disposition is `watch`. A pass has no risk lines.
 
 ## Privacy
+
+The UI and retained evaluation timelines expose only span metadata, plan step numbers, numeric market fields and result counts. Never include a raw tool payload, approval arguments, goal, prompt, model response, checkpoint or log in this projection. External OTLP attributes are narrower. Send opaque IDs, operation names, server, model, usage, charge, timing, outcome, decision mode and allowlisted error codes. Exclude previews, operator IDs, action IDs, file paths, headers and free text.
 
 Traces, the JSON log, and exports may contain goal text and market snippets. They are local artifacts. Examples committed into `evals/golden/` use public tickers and coins and contain no personal account data.

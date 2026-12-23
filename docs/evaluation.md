@@ -1,6 +1,6 @@
 # Evaluation and tests
 
-Owner: the harness, golden tasks, and required automated tests. Last updated: 2026-12-19.
+Owner: the harness, golden tasks, and required automated tests. Last updated: 2026-12-23.
 
 ## Principles
 
@@ -9,6 +9,20 @@ Owner: the harness, golden tasks, and required automated tests. Last updated: 20
 - MCP tests construct FastMCP objects and call tools in-process, with HTTP mocked at the client boundary.
 - `pytest -m live` is the only path that may use the network. Live tests are optional and skipped when their API key is absent.
 - The default eval harness does not call a judge model. It checks structure, tool use, and artifacts.
+
+## Operational metrics
+
+Compute these from the same timeline for operational and golden runs. Keep their populations separate. Show counts and denominators. An empty denominator has no rate. Use the median and nearest-rank p95 over known durations.
+
+| Measure | Population |
+| --- | --- |
+| Completion | Completed / completed, failed and cancelled. Show refusals and cancellations separately. |
+| Reliability | Successful / confirmed tool attempts. Count uncertain writes separately. Split by tool with call duration and direct fees. |
+| Research | Mean turns, mean completed rounds and depth counts over in-scope terminal runs with known values |
+| Approval | Manual approvals / resolved manual decisions. Automatic share uses all resolved decisions. Measure manual wait from interruption to checkpointed decision. |
+| Retry | Structured correction calls / initial structured calls. A research revisit starts another request. |
+| Performance | Active duration sums measured graph segments. Wall time includes approval waits. Report checker counts across invocations. |
+| Accounting | Sum direct [charges](data.md#trace) and reported tokens by model, node and run. Coverage is priced / all direct invocations. |
 
 ## Unit tests that must exist
 
@@ -29,6 +43,8 @@ Owner: the harness, golden tasks, and required automated tests. Last updated: 20
 | Estimate | `chars_div_4` uses the system strings, the goal, `HERMES_MAX_TOOL_CALLS` times 500, and 8000 characters, with no network call |
 | Actor | Interrupt before each manual write. Checkpoint approval even for auto-approve. Skip rejected, completed and confirmed failed writes. A confirmed failure is visible and later actions still run |
 | Recovery | With a fresh process and the same files, restart after durable approval before dispatch, after commit before acknowledgement, and at the next approval. Assert one logical effect, no repeated decision, no lost prior trace calls or double-counted usage. Crash after graph completion before updating `runs`; reconcile the row without executing tools |
+| Observability | Check cached and reasoning tokens, zero charges, partial usage, multi-tool attribution, missing rates, legacy reports, replayed decisions, protected dashboard routes and sanitized previews. With the optional group, check in-memory OTLP links and export failure isolation. |
+| Hardening | Exercise raw partial counts through ChatXAI, malformed rates, mixed models, incomplete timing, delayed checkpoint recovery, missing and corrupt files, preservation failure, replay after commit, atomic report failure and differing task sets. |
 | Export and trace | A completed fake run writes the markdown headings and a trace with the tool names that were called, plus `llm`, `estimate`, and `checker` |
 | Operator UI | A fake-model API test streams a `snapshot`, approves two consecutive `watchlist_add` actions then export and returns `artifact_path`. Replay the first decision while the second waits: expect 409 and no second write. Explicit false overrides an enabled environment default. An out-of-scope start finishes with `in_scope` false, empty `actions`, null `pending_interrupt` and null `artifact_path`. No browser or network. Phase 7 |
 
@@ -64,6 +80,8 @@ In-scope tasks expect export and forbid `note_save`. Empty watchlists also forbi
 
 ## Harness
 
+Write each report through a flushed temporary file in the same folder and atomically replace the final path. Ignore unfinished temporary files. Report unreadable files separately. Compare the union of task IDs, treating added and missing tasks separately from pass transitions. Only compare charges when both histories have complete coverage and known subtotals. Exclude partial timings from active duration percentiles. Unknown approval waits contribute to decision counts only.
+
 `uv run hermes eval` loads the golden file in order (`--limit N` selects the first N, minimum 1). Each goal runs with auto-approve on in a fresh temporary data directory that is removed after scoring. The command prints a JSON object keyed by task ID with these metrics:
 
 | Metric | Definition |
@@ -80,6 +98,7 @@ In-scope tasks expect export and forbid `note_save`. Empty watchlists also forbi
 | `latency_ms` | Run latency |
 | `tool_failures` | Tool calls with `ok: false`, including error codes |
 | `checker` | Edit counts from the trace |
+| `timeline` | Sanitized task spans, timing, usage, cost and research depth captured before removing the temporary directory. Diagnostic only. |
 | `schema_retries` | Count only explicit structured-output retries, excluding actor steps and ordinary research rounds |
 | `grounding` | Every figure in brief `facts` appears in a successful tool payload. Null when no facts exist. Digits in prose fields are outside this metric |
 

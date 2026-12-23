@@ -12,6 +12,16 @@ class Settings(BaseSettings):
     llm_reasoning_effort: str = "medium"
     llm_temperature: float = 0.1
     log_level: str = "INFO"
+    pricing_file: Path | None = None
+    otel_enabled: bool = False
+    otel_eval_enabled: bool = False
+    otel_service: str = Field(default="hermes", validation_alias="OTEL_SERVICE_NAME")
+    otel_endpoint: str | None = Field(
+        default=None, validation_alias="OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"
+    )
+    otel_headers: str | None = Field(
+        default=None, validation_alias="OTEL_EXPORTER_OTLP_TRACES_HEADERS", repr=False, exclude=True
+    )
 
     xai_api_key: str = Field(default="", validation_alias="XAI_API_KEY", repr=False)
     tavily_api_key: str = Field(default="", validation_alias="TAVILY_API_KEY", repr=False)

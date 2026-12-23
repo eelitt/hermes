@@ -2,7 +2,7 @@
 
 Use [AGENTS.md](../AGENTS.md) for startup and phase reading paths, [CLAUDE.md](../CLAUDE.md) for coding workflow. Read the relevant contract below; keep code and its owner spec aligned in the same change.
 
-Last updated: 2026-12-19.
+Last updated: 2026-12-23.
 
 | Document | Owns |
 | --- | --- |
@@ -11,11 +11,11 @@ Last updated: 2026-12-19.
 | [tech-stack.md](tech-stack.md) | Locked libraries, minimum versions, rejected options, decision log |
 | [graph.md](graph.md) | Agent roles, state schema, routing, structured output, human approval |
 | [mcp.md](mcp.md) | Server process model, tool names, inputs, outputs, errors |
-| [data.md](data.md) | Domain schema, checkpoints, traces, export files |
-| [evaluation.md](evaluation.md) | Golden tasks, metrics, what unit tests must cover |
+| [data.md](data.md) | Domain schema, checkpoints, traces, cost accounting and export files |
+| [evaluation.md](evaluation.md) | Golden tasks, operational metrics and test coverage |
 | [conventions.md](conventions.md) | Packaging, config, logging, quality commands |
 | [roadmap.md](roadmap.md) | Phase order and exit criteria |
-| [ui.md](ui.md) | Phase 7 operator page, snapshot, and HTTP routes |
+| [ui.md](ui.md) | Operator page, dashboards, snapshot and HTTP routes |
 
 ## Optional background
 

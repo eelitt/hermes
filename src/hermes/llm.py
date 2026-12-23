@@ -30,8 +30,29 @@ def validation_code(exc: Exception) -> str:
 
 
 def record_usage(call: dict, message: AIMessage) -> None:
+    metadata = message.response_metadata.get("token_usage")
+    if isinstance(metadata, dict):
+        call["reported_ticks"] = metadata.get("cost_in_usd_ticks")
     if usage := message.usage_metadata:
-        call.update(prompt_tokens=usage["input_tokens"], completion_tokens=usage["output_tokens"])
+        for key, group, detail in (
+            ("cached_tokens", "input_token_details", "cache_read"),
+            ("reasoning_tokens", "output_token_details", "reasoning"),
+        ):
+            value = (usage.get(group) or {}).get(detail)
+            if type(value) is int and value >= 0:
+                call[key] = value
+        # ChatXAI normalizes omitted counts to zero and includes reasoning in output.
+        for raw, normalized in (
+            ("prompt_tokens", "input_tokens"),
+            ("completion_tokens", "output_tokens"),
+        ):
+            count = usage.get(normalized)
+            reported = metadata.get(raw) if isinstance(metadata, dict) else count
+            call[raw] = (
+                count
+                if type(reported) is int and reported >= 0 and type(count) is int and count >= 0
+                else None
+            )
 
 
 async def structured[T: BaseModel](
@@ -42,7 +63,7 @@ async def structured[T: BaseModel](
 ) -> T:
     bound = model.with_structured_output(schema, include_raw=True)
     for attempt in range(2):
-        with llm_call(retry=bool(attempt)) as call:
+        with llm_call(retry=bool(attempt), structured=True) as call:
             try:
                 async with asyncio.timeout(model_timeout()):
                     response = await bound.ainvoke(messages)

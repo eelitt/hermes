@@ -45,6 +45,7 @@ asyncio_default_fixture_loop_scope = "function"
 markers = ["live: requires network access"]
 
 [dependency-groups]
+observability = ["opentelemetry-sdk>=1.30", "opentelemetry-exporter-otlp-proto-http>=1.30"]
 dev = [
     "pyright>=1.1.414",
     "pytest>=9.2.0",

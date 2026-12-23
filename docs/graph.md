@@ -1,6 +1,6 @@
 # Graph
 
-Owner: agents, state, routing, and approval. Last updated: 2026-12-19.
+Owner: agents, state, routing, and approval. Last updated: 2026-12-23.
 
 ## Nodes
 
@@ -137,6 +137,8 @@ class Analysis(BaseModel):
     actions: list[ProposedAction]
 
 class ActionRecord(ProposedAction):
+    decided_at: datetime | None = None
+    decision: Literal["manual", "automatic"] | None = None
     status: Literal["proposed", "approved", "rejected", "completed", "failed"]
     result: str | None = None
 ```
@@ -242,7 +244,7 @@ The checker then runs in this node. It does not call the model.
 One actor, one phase per invocation. Return state and wait for a synchronous durable checkpoint before the next invocation. Do not execute a loop of writes inside a node. Freeze the final ordered list on entry; Python assigns `{thread_id}:{index}` (zero-based) once. Never renumber on resume.
 
 1. **Prepare.** Copy the current proposal into a `proposed` record. For the last action, `hermes.graph.render.render_export` builds the body from the goal, checked briefs and prior results. Validate the write allowlist and `mcp.md` arguments. Invalid actions become `failed` with the reason and advance. Otherwise freeze the exact arguments including the export body, and checkpoint before `decide`.
-2. **Decide.** Interrupt with `{action_id, tool_name, arguments, reason}` unless auto-approved. The runner checks the decision against this pending action. Resume with `{action_id, approved}`. A rejection goes to `advance`. Approval, including automatic approval, returns `approved` and `execute` without calling the tool.
+2. **Decide.** Interrupt with `{action_id, tool_name, arguments, reason}` unless auto-approved. The runner checks the decision against this pending action. Resume with `{action_id, approved}`. Store the decision mode and UTC `decided_at` on the action at the same checkpoint, including automatic decisions on resume. An undecided or legacy action may lack these fields. Preserve them on replay. A rejection goes to `advance`. Approval, including automatic approval, returns `approved` and `execute` without calling the tool.
 3. **Execute.** Only a durably `approved` record may dispatch. Use its frozen arguments and ID. Success records `completed` and the result; only successful export sets `artifact_path`. A confirmed error envelope records `failed` and its message. Both go to `advance`. If delivery or commit is uncertain (timeout, lost reply, crash), leave the checkpoint at `approved`/`execute` and stop the invocation without marking the run terminal. On resume automatically replay that same request without another decision. Do not spin on repeated transport failures. See [write recovery](data.md#write-recovery).
 4. **Advance.** Skip `completed`, `rejected` and confirmed `failed` records. Increment the index and prepare the next action, or end. A finished actor yields run status `completed` even with failed actions. Report each failure separately.
 

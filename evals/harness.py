@@ -11,7 +11,9 @@ from hermes.config import Settings
 from hermes.domain import db
 from hermes.graph.routing import ASSET_TOOLS, CRYPTO
 from hermes.mcp_runtime import WRITE_TOOLS
+from hermes.observability import timeline
 from hermes.runs import run
+from hermes.tracing import atomic_json
 
 GOLDEN = Path(__file__).parent / "golden" / "tasks.jsonl"
 REQUIRED = ("completed", "tools", "intent", "watchlist", "export")
@@ -111,6 +113,7 @@ def score(task: dict, trace: dict, stored: list[str], latency_ms: int) -> dict:
         for f in b["facts"]
     ]
     return {
+        "timeline": timeline(trace),
         "completed": trace["status"] == "completed",
         "tools": all(sources <= returned[name] for name in task["required_tools"]),
         "discovery": discovery,
@@ -140,7 +143,12 @@ async def evaluate(settings: Settings, limit: int | None = None) -> dict:
         task = json.loads(line)
         with TemporaryDirectory(prefix="hermes-eval-") as directory:
             root = Path(directory)
-            isolated = settings.model_copy(update={"data_dir": root})
+            isolated = settings.model_copy(
+                update={
+                    "data_dir": root,
+                    "otel_enabled": settings.otel_enabled and settings.otel_eval_enabled,
+                }
+            )
             start = perf_counter()
             trace = await run(isolated, task["id"], goal=task["goal"], yes=True)
             elapsed = round((perf_counter() - start) * 1000)
@@ -152,5 +160,5 @@ async def evaluate(settings: Settings, limit: int | None = None) -> dict:
     folder = settings.data_dir / "evals"
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ.json")
-    path.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    atomic_json(path, report, indent=2)
     return report

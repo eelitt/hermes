@@ -1,5 +1,6 @@
 import asyncio
 import json
+from datetime import UTC, datetime
 
 from langchain_core.messages import ToolMessage
 from langchain_core.tools import BaseTool
@@ -59,6 +60,8 @@ def _decide(record: ActionRecord, auto: bool) -> dict:
             raise ValueError("Decision does not match the pending action")
         approved = decision["approved"]
         auto = decision.get("auto_approve") is True and approved
+    record.decision = "automatic" if auto else "manual"
+    record.decided_at = datetime.now(UTC)
     record.status = "approved" if approved else "rejected"
     return {
         "actions": [record],

@@ -1,3 +1,4 @@
+import { LiveTrace } from './Observability'
 import { useState } from 'react'
 import {
   path, request, labels, type Brief, type Candidate, type Proposal, type Run, type useRuns,
@@ -89,9 +90,10 @@ function PlainApproval({ action }: { action: Proposal }) {
   </>
 }
 
-type Props = Pick<ReturnType<typeof useRuns>, 'post' | 'busy' | 'progress'> & { run: Run; admin: boolean }
+type Props = Pick<ReturnType<typeof useRuns>, 'post' | 'busy' | 'progress'> & { run: Run; admin: boolean; initialTrace: boolean }
 
-export function Detail({ run, post, busy, progress, admin }: Props) {
+export function Detail({ run, post, busy, progress, admin, initialTrace }: Props) {
+  const [trace, setTrace] = useState(initialTrace)
   const { pending_interrupt: pending, analysis, plan } = run
   const url = path(run.id)
   function decide(approved: boolean) {
@@ -152,6 +154,11 @@ export function Detail({ run, post, busy, progress, admin }: Props) {
       <Arguments action={pending} />
       {decisions}
     </section>}
+    <div className="trace-tabs">
+      <button aria-pressed={!trace} onClick={() => setTrace(false)}>Research</button>
+      <button aria-pressed={trace} onClick={() => setTrace(true)}>Execution trace</button>
+    </div>
+    {trace ? <LiveTrace url={url} progress={progress} run={run}/> : <>
     {run.artifact_path && <Export run={run} admin />}
     {analysis && <section>
       <h2>Analysis</h2>
@@ -192,5 +199,6 @@ export function Detail({ run, post, busy, progress, admin }: Props) {
       {run.checker && <><h3>Checker</h3>{Object.entries(run.checker).map(([key, value]) =>
         <div className="row" key={key}>{key.replaceAll('_', ' ')}<b>{String(value)}</b></div>)}</>}
     </section>
+    </>}
   </div>
 }

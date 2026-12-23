@@ -162,6 +162,8 @@ class Analysis(BaseModel):
 
 
 class ActionRecord(ProposedAction):
+    decided_at: datetime | None = None
+    decision: Literal["manual", "automatic"] | None = None
     status: Literal["proposed", "approved", "rejected", "completed", "failed"]
     result: str | None = None
 

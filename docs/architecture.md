@@ -1,6 +1,6 @@
 # Architecture
 
-Owner: runtime structure and trust boundaries. Last updated: 2026-12-19.
+Owner: runtime structure and trust boundaries. Last updated: 2026-12-23.
 
 ## System
 
@@ -33,6 +33,12 @@ flowchart TD
   runner --> traces[data/runs]
 ```
 
+## Observability boundary
+
+The runner records execution segments in the same trace across approval waits and resumes. The checkpoint remains authoritative for decisions and writes. The operator reads atomic trace and evaluation files through a bounded in-memory cache keyed by path, modification time and size. The graph still executes one run at a time.
+
+The optional exporter consumes finished spans through its own tracer provider. Use the same opaque trace ID across resumes, link each execution segment to its predecessor and link model-selected tools to their requesting model call. The SDK batches up to 64 spans with a 512-span queue, a two-second export timeout and shutdown flushing. Export is best effort. A failure cannot retry a graph operation or block a durable approval. The local trace remains the source of truth.
+
 ## Repository map
 
 Create files only in their roadmap phase. Do not introduce parallel packages. Paths below are relative to `src/hermes/`.
@@ -46,7 +52,10 @@ Create files only in their roadmap phase. Do not introduce parallel packages. Pa
 | `graph/state.py`, `graph/builder.py`, `graph/routing.py` | State, `build_graph(...)`, edges |
 | `graph/prompts.py`, `graph/render.py` | Static prompts and Markdown rendering |
 | `graph/nodes/` | `planner.py`, `researcher.py`, `analyst.py`, `actor.py` |
-| `api.py` | Phase 7 Starlette routes |
+| `api.py` | Operator and observability HTTP routes |
+| `pricing.py`, `observability.py` | Per-call accounting, sanitized trace projection, read-only cached metrics and report queries |
+| `telemetry.py` | Optional metadata-only OTLP exporter |
+| `../../tests/observability_demo.py` | Disposable offline UI with synthetic history |
 
 Repository root: `tests/`, `evals/harness.py`, `evals/golden/tasks.jsonl`, ignored `data/`, and Phase 7 `web/`. Graph and server modules never import each other.
 
@@ -112,6 +121,8 @@ The CLI holds an exclusive OS lock on `runs/<thread_id>.lock` from before row lo
 | Missing, or the graph ended in error | `failed` |
 
 Stage for those rows is derived in `ui.md`. Do not mark a continuable checkpoint `failed`.
+
+Validate trace structure before restoration and projection. Only a locked runner may rebuild missing or damaged history. First preserve malformed bytes beside the trace as `<id>.<unique>.corrupt`. Treat backups as private local traces. Restore recorded counts and timestamps from the run row, then reconcile active runs from checkpoints. Never restart a terminal run. If preservation or replacement fails, leave the original intact and block mutations for that thread until access is restored. Other runs remain available. Dashboard reads use a marked fallback and never repair files.
 
 ## Trust boundaries
 

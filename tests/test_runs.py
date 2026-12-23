@@ -51,10 +51,15 @@ def test_process_recovery(tmp_path: Path) -> None:
     assert initial["pending"]["action_id"] == "restart:0"
     assert initial["usage"] == {"prompt_tokens": 12, "completion_tokens": 7}
     worker("before", 81)
+    # Lose the trace update after the checkpointed decision, before dispatch.
+    trace.write_text(json.dumps(initial), encoding="utf-8")
     with db.connect(tmp_path) as conn:
         assert not conn.execute("SELECT * FROM watchlist_items").fetchall()
     uncertain = worker("lost")
     assert uncertain["actions"][0]["status"] == "approved"
+    approval = next(s for s in uncertain["spans"] if s["kind"] == "approval")
+    assert approval["finished_at"] == uncertain["actions"][0]["decided_at"]
+    assert approval["duration_ms"] is not None
     assert uncertain["tool_calls"][-1]["error_code"] == "timeout"
     with db.connect(tmp_path) as conn:
         saved = dict(conn.execute("SELECT * FROM watchlist_items").fetchone())
@@ -71,6 +76,10 @@ def test_process_recovery(tmp_path: Path) -> None:
     trace.write_text(json.dumps(stale), encoding="utf-8")
     final = worker("reconcile")
     assert final["usage"] == initial["usage"]
+    assert final["cost"]["model_calls"] == initial["cost"]["model_calls"]
+    decisions = [s for s in final["spans"] if s["kind"] == "approval"]
+    assert [s["action_id"] for s in decisions] == ["restart:0", "restart:1"]
+    assert all(s["mode"] == "manual" and s["status"] == "approved" for s in decisions)
     assert final["nodes"][: len(initial["nodes"])] == initial["nodes"]
     assert [c["name"] for c in final["tool_calls"]] == [
         "watchlist_list",
@@ -99,6 +108,59 @@ def test_process_recovery(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("corrupt", [True, False])
+async def test_damaged_pending_trace(settings: Settings, corrupt: bool) -> None:
+    async with servers(settings) as tools:
+        first = await runs.run(settings, "damaged", goal="Watch", model=scripted(), tools=tools)
+        path = settings.data_dir / "runs/damaged.json"
+        if corrupt:
+            path.write_text('{"nodes":{}}')
+        else:
+            path.unlink()
+        restored = await runs.run(settings, "damaged", tools=tools)
+        assert restored["history_incomplete"] and restored["pending"] == first["pending"]
+        assert restored["usage"] == first["usage"]
+        result = await runs.run(
+            settings, "damaged", tools=tools, decision={"action_id": "damaged:0", "approved": True}
+        )
+        assert result["pending"]["action_id"] == "damaged:1"
+        assert result["usage"] == first["usage"]
+        resolved = next(s for s in result["spans"] if s["kind"] == "approval")
+        assert resolved["duration_ms"] is None and resolved["mode"] == "manual"
+        assert len(list(path.parent.glob("*.corrupt"))) == int(corrupt)
+
+
+@pytest.mark.asyncio
+async def test_corrupt_trace_after_commit(settings: Settings, monkeypatch: pytest.MonkeyPatch):
+    from langchain_core.tools import BaseTool
+
+    original = BaseTool.ainvoke
+
+    async def lost(self, *args, **kwargs):
+        response = await original(self, *args, **kwargs)
+        if self.name == "watchlist_add":
+            raise TimeoutError
+        return response
+
+    async with servers(settings) as tools:
+        with monkeypatch.context() as patch:
+            patch.setattr(BaseTool, "ainvoke", lost)
+            stopped = await runs.run(
+                settings, "lost", goal="Watch", model=scripted(), tools=tools, yes=True
+            )
+        assert stopped["status"] == "running"
+        path = settings.data_dir / "runs/lost.json"
+        path.write_text('{"truncated":')
+        done = await runs.run(settings, "lost", tools=tools, model=FakeChatModel([]))
+        assert done["status"] == "completed" and done["history_incomplete"]
+        assert done["actions"][0]["decided_at"] == stopped["actions"][0]["decided_at"]
+        assert [c["action_id"] for c in done["tool_calls"]] == ["lost:0", "lost:1"]
+        with db.connect(settings.data_dir) as conn:
+            assert conn.execute("SELECT COUNT(*) FROM write_receipts").fetchone()[0] == 1
+            assert conn.execute("SELECT COUNT(*) FROM watchlist_items").fetchone()[0] == 1
+
+
+@pytest.mark.asyncio
 async def test_manual_rejection_and_stale_decisions(settings: Settings) -> None:
     async with servers(settings) as tools:
         first = await runs.run(settings, "manual", goal="Watch", model=scripted(), tools=tools)
@@ -108,6 +170,7 @@ async def test_manual_rejection_and_stale_decisions(settings: Settings) -> None:
         answer = {"action_id": "manual:0", "approved": False}
         next_run = await runs.run(settings, "manual", tools=tools, decision=answer)
         assert next_run["actions"][0]["status"] == "rejected"
+        assert next_run["actions"][0]["decided_at"]
         assert next_run["pending"]["action_id"] == "manual:1"
         with pytest.raises(runs.HermesError, match="pending action"):
             await runs.run(settings, "manual", tools=tools, decision=answer)
@@ -134,6 +197,7 @@ async def test_auto_approval_and_confirmed_failure(settings: Settings) -> None:
         )
     assert data["status"] == "completed"
     assert [a["status"] for a in data["actions"]] == ["failed", "completed"]
+    assert all(a["decided_at"] and a["decision"] == "automatic" for a in data["actions"])
     assert data["tool_calls"][-2]["error_code"] == "ticker_conflict"
     assert "watchlist_add: failed" in Path(data["artifact_path"]).read_text(encoding="utf-8")
     from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver

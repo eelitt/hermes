@@ -1,6 +1,6 @@
 # Roadmap
 
-Owner: delivery order. Last updated: 2026-12-19.
+Owner: delivery order. Last updated: 2026-12-23.
 
 Phases are sequential. Start the next phase when the current exit criteria are true. Parallel work inside a phase is fine.
 
@@ -68,6 +68,22 @@ Start after Phase 6's exit criteria. The contract is `ui.md`.
 
 Exit: a keyless fake-model API test streams a snapshot, approves two saves separately, rejects a stale decision for the first while the second waits, then approves export and reads `artifact_path`. `hermes run` works without `serve.lock`. The `web` build succeeds. No browser required.
 
+## Phase 8 — Observability and cost accounting
+
+1. Persist versioned spans and recover approvals and invocation history.
+2. Record tokens, provider charges, rate estimates and coverage.
+3. Inspect live and historical traces from Admin.
+4. Aggregate operational reliability, latency, usage and cost.
+5. Retain sanitized evaluation timelines and compare reports.
+6. Export metadata through optional OTLP/HTTP.
+7. Demonstrate the workflow offline with fake data.
+
+Exit when the offline recovery, accounting, privacy, dashboard and exporter tests pass, the web build succeeds and the demo shows a retry, an approval and a regression.
+
+## Phase 8.1 — Observability hardening
+
+Preserve partial usage, checkpoint decision times, isolate damaged files and compare task sets and cost coverage. Exit when recovery preserves original bytes and exactly-once effects, incomplete metrics are labeled, the offline demo shows the edge cases and both dependency configurations, static checks and web build pass.
+
 ## Later
 
 Open a new decision before starting any of these.
@@ -76,6 +92,6 @@ Open a new decision before starting any of these.
 - Optional modules for ice hockey or disc golf, each as its own MCP server and its own scope-gate rule.
 - Streamable HTTP transport for the same servers.
 - The operator UI is Phase 7 (`ui.md`).
-- LangSmith or another tracer behind a config flag.
+- Direct LangSmith integration.
 
 Trading, wallet access, and a generic shell stay out of Hermes.

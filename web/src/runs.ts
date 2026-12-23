@@ -8,6 +8,7 @@ export const labels = { ...columns, queued: 'Queued', stopped: 'Stopped', cancel
 const stopped = { planner: 'planning', researcher: 'researching', analyst: 'analyzing', actor: 'awaiting_approval' }
 
 export function column(run: Run) {
+  if (run.plan?.in_scope === false) return null
   if (run.stage === 'stopped') return stopped[run.next_node ?? 'planner']
   if (run.stage === 'queued') return 'planning'
   if (run.stage === 'cancelled') return 'failed'
