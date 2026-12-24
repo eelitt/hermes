@@ -4,9 +4,9 @@ Hermes: local crypto and equity research, approved watchlist saves and Markdown 
 
 ## Start here
 
-1. Read `handoff.md`, `open-questions.md`, then this guide. Reuse current contents already in context.
-2. Before coding, all agents follow [CLAUDE.md](CLAUDE.md). For changes, read the relevant [owner spec](docs/README.md), not the whole directory.
-3. For implementation, read only the active [roadmap phase](docs/roadmap.md), its sections below and applicable [test rows](docs/evaluation.md#unit-tests-that-must-exist). Meet its exit criteria before advancing.
+1. Use this guide for repository rules, [handoff.md](handoff.md#current-state) for current work and [open-questions.md](open-questions.md) for unresolved decisions. Read each once. Reuse current contents already in context.
+2. Before coding, follow [CLAUDE.md](CLAUDE.md). For changes, use the [spec index](docs/README.md) to find the relevant contract. Read only the sections needed for the task.
+3. For implementation, use the matching rows below and applicable [test requirements](docs/evaluation.md#unit-tests-that-must-exist). For scheduled work, check the active [roadmap phase](docs/roadmap.md) and meet its exit criteria before advancing. For maintenance, choose by subsystem even when no phase is active.
 
 ## Reading paths
 
@@ -22,6 +22,9 @@ Paths below are under `docs/`. Follow cross-references when changing a shared co
 | 5 Eval | `evaluation.md` Golden tasks, Harness, Fakes; `data.md` Trace |
 | 6 Demo | `product.md` MVP outcome; `conventions.md` CLI surface; `data.md` Privacy |
 | 7 UI | `ui.md` relevant page/API sections plus Auth and origin; `architecture.md` Serve process, Recovery; `graph.md` Approval |
+| 8 Observability and costs | [Trace](docs/data.md#trace), [operational metrics](docs/evaluation.md#operational-metrics), [Developer views](docs/ui.md#phase-8-developer-views), [pricing and telemetry](docs/conventions.md#phase-8-configuration), [export boundary](docs/architecture.md#observability-boundary) |
+| 8.1 Recovery and partial history | [Recovery](docs/architecture.md#recovery), [trace](docs/data.md#trace), [report comparisons](docs/evaluation.md#harness), [Developer views](docs/ui.md#phase-8-developer-views). See the Hardening test row. |
+| 9 Agent benchmarks and reports | [Fixed agent benchmark](docs/evaluation.md#fixed-agent-benchmark), [Analyst](docs/graph.md#analyst), [CLI](docs/conventions.md#phase-9-benchmark-cli), [report files](docs/data.md#files), [report views and access](docs/ui.md#auth-and-origin) |
 
 ## Invariants
 
@@ -38,4 +41,5 @@ Paths below are under `docs/`. Follow cross-references when changing a shared co
 ## Finish
 
 - Update the owner spec with behavior changes. First log stack or architecture changes with date and reason in [tech-stack.md](docs/tech-stack.md#decision-log).
-- Run relevant [checks](docs/conventions.md#verification). Record gaps in `open-questions.md` and replace the `handoff.md` snapshot. Commit only on request.
+- Run relevant [checks](docs/conventions.md#verification). Record unresolved gaps in [open-questions.md](open-questions.md). Commit only on request.
+- Preserve the introduction and `## Current state` heading in [handoff.md](handoff.md). Replace only the snapshot below that heading. Keep it short and include current status, next action, checks run and any verification limits. Distinguish earlier results from checks run this session.
