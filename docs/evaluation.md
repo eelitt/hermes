@@ -50,6 +50,8 @@ Compute these from the same timeline for operational and golden runs. Keep their
 
 ## Golden tasks
 
+Phase 9 keeps the five live tasks below and extends them into a separate 20-case fixed suite. Run real models serially with synthetic market responses and temporary local storage. Include focused Analyst calls to isolate retry choices. Compare identical task, scoring and fixture versions. Publish full, real-model attempts locally even with failed checks. Keep incomplete, limited, simulated and provider-failed attempts out of published history.
+
 Store tasks in `evals/golden/tasks.jsonl`, one JSON object per line.
 
 ```json
@@ -105,6 +107,18 @@ Write each report through a flushed temporary file in the same folder and atomic
 Write the same object to `data/evals/<timestamp>.json`. Exit non-zero if any task misses `completed`, `tools`, `intent`, `watchlist` or `export`. Test false passes with a missing second asset, an extra write, a failed save and a trade request incorrectly marked in scope. Other metrics are diagnostic only.
 
 Eval uses the configured live model. It is a manual demo check, not part of `uv run pytest`. Document the command's cost as "one Grok run per golden task" in the README once the command exists. The xAI API is paid.
+
+## Fixed agent benchmark
+
+Suite, fixture and scoring versions start at 1. Increment the corresponding version when changing definitions, synthetic responses or scoring. Use the same prompts, eight reads, eight turns and two research rounds for each model. Use Grok's configured sampling and reasoning settings and OpenAI defaults. Bind tools and structured output through the regular graph interface. One adapter connects the in-process synthetic market and isolated local server. Disable telemetry.
+
+Run the five live goals against fixed data, seven additional graph cases covering quotes, comparisons and explicit write intent, six isolated Analyst decisions and two further refusals. Focus cases cover missing quotes, invalid requests, missing profiles, timeouts, exhausted reads and successful recovery. The graph uses the existing five mandatory checks, including note intent when requested. A focused task requires a valid response, exact gap set and correct initial retry decision.
+
+For in-scope graph tasks, count exact draft asset references with grounded checked facts and successful required evidence separately. Score exact missing-read sets on rounds with missing reads and count extra reports on every round. Compare the initial request against the fixture expectation or the presence of retryable missing asset reads within budget. Count corrected source sets, demotions and blocked requests once per decision. Preserve counts and denominators. These checks do not assess free-form claims or investment performance.
+
+Charge only model calls. Prefer reported charges, then provider-qualified pricing keys such as `openai:MODEL_ID`, with legacy unqualified Grok rates as fallback. Divide total cost by passes only with complete pricing and at least one pass. Compare pass consistency across repetitions and regressions by matching model, task and repetition for equal versions and task sets.
+
+Verify every scenario offline with two scripted providers, incorrect attribution, false gaps, retries, safeguards, isolation, interrupted and limited runs, publication with failures, protected projections, CLI confirmation and the production browser views.
 
 ## Fakes
 

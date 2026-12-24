@@ -1,6 +1,6 @@
 # Operator UI
 
-Owner: the Phase 7 localhost page and its HTTP contract. Last updated: 2026-12-23.
+Owner: the Phase 7 localhost page and its HTTP contract. Last updated: 2026-12-24.
 
 Implement this document in Phase 7, after Phase 6's exit criteria. Earlier phases do not add `web/`, `hermes.api`, or these routes. Process lock, startup reconciliation, and the single executing run are in `architecture.md`. Run status strings are in `data.md`. Progress-event emission is in `graph.md`.
 
@@ -13,7 +13,7 @@ One user, one machine. The server binds the loopback address in `architecture.md
 | `detail` | Default. Goal box, run list, and the open run. |
 | `board` | In both modes, exclude runs with `plan.in_scope === false` from all cards and column counts regardless of status. Keep them in run history. Runs awaiting a scope decision remain visible. |
 
-The goal box calls `POST /runs`. After start, the page stays on the goal box until `plan` is set or the run is `failed` or `cancelled`. If `plan.in_scope` is true, open that run. If it is false, stay on the goal box, show `plan.refusal_reason`, and keep the refused run in the list. A header control switches **Normal** and **Admin**. The choice is stored in `localStorage` as `hermes.ui.mode` and defaults to Normal. Admin detail shows `plan.steps`, `research_rounds`, `notes` (`claim`, `source`, `kind`), `analysis` (`summary`, `briefs`, `gaps`, `candidates`), `llm`, estimate against `usage`, `checker`, `actions`, `pending_interrupt`, and the latest `progress` event until the next `snapshot`. Normal detail uses the same snapshot and progress stream, but shows plain-language status, activity, results, approvals and the report. It still shows the frozen approval arguments as readable fields. Render each brief's facts, disposition, and `flip_if` as text. Board cards show status, goal, and a progress bar for the current column. Raw tool payloads and logs stay off the page. Admin can inspect the sanitized projections below.
+The goal box calls `POST /runs`. After start, the page stays on the goal box until `plan` is set or the run is `failed` or `cancelled`. If `plan.in_scope` is true, open that run. If it is false, stay on the goal box, show `plan.refusal_reason`, and keep the refused run in the list. A header control switches **Researcher** and **Developer**. The choice is stored in `localStorage` as `hermes.ui.mode` and defaults to Researcher. Persist `researcher` or `developer`, migrating legacy `normal` to `researcher` and `admin` to `developer`. Unknown values use Researcher. Switching views preserves the selected run and pending approval. This preference stays in the browser and has no effect on authorization or the Researcher node in the graph. Developer detail shows `plan.steps`, `research_rounds`, `notes` (`claim`, `source`, `kind`), `analysis` (`summary`, `briefs`, `gaps`, `candidates`), `llm`, estimate against `usage`, `checker`, `actions`, `pending_interrupt`, and the latest `progress` event until the next `snapshot`. Researcher detail uses the same snapshot and progress stream, but shows plain-language status, activity, results, approvals and the report. It still shows the frozen approval arguments as readable fields. Render each brief's facts, disposition, and `flip_if` as text. Board cards show status, goal, and a progress bar for the current column. Raw tool payloads and logs stay off the page. Developer can inspect the sanitized projections below.
 
 Render `goal`, notes, summaries, and export markdown as text. Do not parse them as HTML.
 
@@ -271,7 +271,7 @@ Each connection starts with a snapshot and closes after a snapshot with null `qu
 {"event": "tool.finished", "tool_name": "crypto_quote", "step_id": "quotes", "ok": true, "duration_ms": 120}
 ```
 
-## Phase 8 Admin views
+## Phase 8 Developer views
 
 | GET route | Result |
 | --- | --- |
@@ -280,11 +280,15 @@ Each connection starts with a snapshot and closes after a snapshot with null `qu
 | `/evaluations` | Historical report summaries, newest first |
 | `/evaluations/{id}` | Task metrics and timelines for a report timestamp without the JSON extension. Unknown IDs return 404. |
 
-Use no-store responses. Admin is a display preference. Normal mode and run snapshots remain unchanged. Load the trace on demand and refresh it on SSE progress, snapshots and reconnect. Show duration bars, nested calls, filters, linked requests, partial charges and approval waits. The Operations page links back to a run's trace. Evaluations compares tasks by ID, highlights pass-to-fail changes and shows latency and known cost deltas. Keep older results readable with unavailable fields marked. No paid evaluation starts from the UI.
+Use no-store responses. Developer is a display preference. Researcher mode and run snapshots remain unchanged. Load the trace on demand and refresh it on SSE progress, snapshots and reconnect. Show duration bars, nested calls, filters, linked requests, partial charges and approval waits. The Operations page links back to a run's trace. Evaluations compares tasks by ID, highlights pass-to-fail changes and shows latency and known cost deltas. Keep older results readable with unavailable fields marked. No paid evaluation starts from the UI.
 
-Phase 8.1 matches the model filter against the initial model and each recorded model call, selecting whole runs. Display [partial history and timing](data.md#trace) on Admin screens. Metrics count runs with incomplete history and timing. A damaged trace that cannot be preserved blocks mutations for that thread with HTTP 409 `trace_blocked`. The report list keeps its array shape and returns the skipped file count in `X-Hermes-Unreadable-Reports`. Compare added, missing, recovered and regressed tasks, with baseline-only inspection. Show the reason when a cost delta is unavailable.
+Phase 8.1 matches the model filter against the initial model and each recorded model call, selecting whole runs. Display [partial history and timing](data.md#trace) on Developer screens. Metrics count runs with incomplete history and timing. A damaged trace that cannot be preserved blocks mutations for that thread with HTTP 409 `trace_blocked`. The report list keeps its array shape and returns the skipped file count in `X-Hermes-Unreadable-Reports`. Compare added, missing, recovered and regressed tasks, with baseline-only inspection. Show the reason when a cost delta is unavailable.
 
 ## Auth and origin
+
+Phase 9 adds Agent report to Researcher navigation and Run history / Agent evals tabs under Developer Evaluations. Authenticated read-only GET endpoints `/evaluations/benchmarks` and `/evaluations/reports` list newest first. Append a timestamp ID for detail. Serve no-store, return 404 for missing entries. Only CLI starts paid benchmarks.
+
+Researcher opens the latest published report. Show a history selector, model choice, four plain-language measurements, a failure example when available and limitations. Technical details expand to methodology, denominators, comparisons and scenario results. Developer filters attempts by model, version and UTC date. Show provider errors separately, compare compatible baselines by task and repetition, inspect pre-check decisions and preview eligible summaries. Refresh reloads history and the current report.
 
 Every `/runs`, `/observability` and `/evaluations` route requires the cookie or the header. `GET /` serves the built page and does not require them.
 

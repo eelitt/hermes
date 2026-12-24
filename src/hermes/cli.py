@@ -124,6 +124,36 @@ def eval(limit: Annotated[int | None, typer.Option(min=1)] = None) -> None:
 
 
 @app.command()
+def benchmark(
+    model: Annotated[list[str], typer.Option("--model")],
+    repeats: Annotated[int, typer.Option(min=1)] = 1,
+    limit: Annotated[int | None, typer.Option(min=1)] = None,
+) -> None:
+    """Compare paid models on synthetic inputs. Full runs publish locally."""
+    from evals.benchmark import benchmark as execute
+
+    def confirm(count: int) -> None:
+        visibility = "Developer view only" if limit is not None else "publishes to local users"
+        typer.confirm(
+            f"{count} paid scenarios, potentially multiple calls each ({visibility}). Continue?",
+            abort=True,
+        )
+
+    try:
+        report = asyncio.run(execute(load_settings(), model, repeats, limit, confirm=confirm))
+    except (ValidationError, OSError) as exc:
+        typer.echo(f"Benchmark setup or storage error ({type(exc).__name__})", err=True)
+        raise typer.Exit(1) from exc
+    except ValueError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from exc
+    passed = sum(r.get("passed", False) for r in report["results"])
+    typer.echo(f"{report['id']} {report['status']} — {passed}/{len(report['results'])} passed")
+    if passed != len(report["results"]):
+        raise typer.Exit(1)
+
+
+@app.command()
 def serve() -> None:
     """Serve the local operator UI and run API."""
     import secrets

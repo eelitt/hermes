@@ -111,6 +111,10 @@ class Draft(BaseModel):
     summary: str
     briefs: list[BriefProse]
     gaps: list[str] = []
+    missing_evidence: list[str] = Field(
+        default_factory=list,
+        description="Unresolved planned asset reads as tool:asset, e.g. equity_quote:NVDA.",
+    )
     needs_more_research: bool = False
     export_title: str | None = None
 

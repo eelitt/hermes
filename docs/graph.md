@@ -220,6 +220,8 @@ Code does not emit `kind="inference"`. Inferences stay in the summary and `confi
 
 ### Analyst
 
+Phase 9 includes remaining reads, researcher turns and rounds in the human context. The draft's `missing_evidence` lists unresolved planned reads as `tool:asset` identifiers. The checker retains authority over routing and gaps. Only benchmark traces capture each draft's source IDs, missing read IDs and research choice alongside the verified outcome.
+
 Request the prose schema above. The human message contains the goal, gaps, quote, profile and snapshot facts, and the first eight search snippets in retrieval order. It excludes raw payloads and `attempt:` notes. Snippets and profiles can shape `summary` and `thesis` (`architecture.md`). Ask the model to label inferences and omit unknown numbers.
 
 `what_it_is` is one sentence from the profile notes, at most 300 characters. `disposition` is `watch` only when `plan.save_requested` is true. Otherwise it is `pass`. `flip_if` is one sentence, at most 300 characters. `confidence_basis` is one sentence, at most 300 characters, naming which of the quote, profile, and snapshot notes were present and which were missing. A `watch` brief has a non-empty `thesis` and `entry_criteria` and 1..8 `risks`. A `pass` brief sets `thesis` and `entry_criteria` to null and `risks` to `[]`. Request note content only for `note_requested`. Never request an export body or path.

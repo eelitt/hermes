@@ -1,6 +1,6 @@
 # Roadmap
 
-Owner: delivery order. Last updated: 2026-12-23.
+Owner: delivery order. Last updated: 2026-12-24.
 
 Phases are sequential. Start the next phase when the current exit criteria are true. Parallel work inside a phase is fine.
 
@@ -72,7 +72,7 @@ Exit: a keyless fake-model API test streams a snapshot, approves two saves separ
 
 1. Persist versioned spans and recover approvals and invocation history.
 2. Record tokens, provider charges, rate estimates and coverage.
-3. Inspect live and historical traces from Admin.
+3. Inspect live and historical traces from Developer.
 4. Aggregate operational reliability, latency, usage and cost.
 5. Retain sanitized evaluation timelines and compare reports.
 6. Export metadata through optional OTLP/HTTP.
@@ -83,6 +83,10 @@ Exit when the offline recovery, accounting, privacy, dashboard and exporter test
 ## Phase 8.1 — Observability hardening
 
 Preserve partial usage, checkpoint decision times, isolate damaged files and compare task sets and cost coverage. Exit when recovery preserves original bytes and exactly-once effects, incomplete metrics are labeled, the offline demo shows the edge cases and both dependency configurations, static checks and web build pass.
+
+## Phase 9 — Agent evaluation and transparency
+
+Run 20 fixed scenarios across models, score evidence and pre-check decisions, compare attempts in Developer and automatically publish complete local reports. Exit when offline tests cover every scenario, publication rules, privacy and backward compatibility, both views work on mobile and desktop, static checks and the web build pass. Paid verification is optional.
 
 ## Later
 

@@ -1,15 +1,13 @@
 # Handoff
 
-**Phase 8.1 complete.** After building `web/`, use `uv run hermes serve` or try the [offline demo](README.md#inspect-costs-and-execution) with `uv run python tests/observability_demo.py`.
+**Phase 9 implemented.** Rebuild `web/` after frontend changes and start `uv run hermes serve`. See [Agent benchmark](README.md#agent-benchmark) for the paid CLI. The live five-task `hermes eval` command remains separate.
 
 ## Next action
 
-No further phase is scheduled. Open a decision before starting [later work](docs/roadmap.md#later). Keep execution serialized. OQ-10 verified only overlapping in-process reads.
+No further phase is scheduled. A paid benchmark is optional. No real results were published during implementation. Keep execution serialized and open a decision before starting [later work](docs/roadmap.md#later).
 
-## Latest session · 2026-12-23
+## Latest session · 2026-12-24
 
-The runner preserves malformed traces in private `.corrupt` files, recovers available counts from SQLite and reconciles active runs from checkpoints. An inaccessible backup blocks mutations for that thread. Decision timestamps survive replay. Older decisions without reliable timing remain untimed.
+Researcher is the default view for research, approvals and Agent report. Developer adds technical details, Operations and Evaluations. The browser migrates the existing `hermes.ui.mode` preference from `normal` or `admin`. Both views share local authorization. API contracts and approval handling are unchanged.
 
-Admin labels partial accounting and timing. Operations matches every recorded model. Evaluations uses atomic reports, shows skipped-file counts, compares task sets and suppresses cost deltas with incomplete coverage. The offline demo includes a regression, recovery, added and missing tasks and incomplete history.
-
-Ruff, Pyright and the web build passed. Offline pytest passed 64 tests with the observability group and 63 with one exporter skip after restoring default dependencies. Headless Edge verified Admin navigation, trace inspection, comparison labels, baseline-only inspection and the 390 px mobile layout. No paid provider calls or live golden evaluations were run.
+Ruff, Pyright and the production web build passed. Offline `uv run --no-sync pytest` passed 68 tests with one optional exporter skip. Headless Edge verified preference migration, the live stream, pending approvals and navigation using synthetic runs at 1280 and 390 px. No paid calls. If the server predates Phase 9, stop it before syncing and restarting to load the benchmark routes.

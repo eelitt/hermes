@@ -87,6 +87,8 @@ def score(task: dict, trace: dict, stored: list[str], latency_ms: int) -> dict:
     refused = bool((plan.get("refusal_reason") or "").strip())
     proposed = [(a["action_id"], a["tool_name"]) for a in proposals]
     expected_writes = ["watchlist_add"] * len(expected)
+    if task.get("expect_note"):
+        expected_writes.append("note_save")
     if task["expect_export"]:
         expected_writes.append("export_markdown")
     intent = (

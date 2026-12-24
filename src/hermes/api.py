@@ -397,6 +397,17 @@ def create_app(
             },
         )
 
+    async def benchmarks(request: Request) -> Response:
+        from evals.benchmark import history
+
+        kind = request.url.path.split("/")[2]
+        result = await asyncio.to_thread(
+            history, settings.data_dir, kind, request.path_params.get("key")
+        )
+        if result is None:
+            raise Problem("not_found")
+        return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
     async def problem(request: Request, exc: Exception) -> Response:
         assert isinstance(exc, Problem)
         return exc.response()
@@ -405,6 +416,10 @@ def create_app(
         Route("/", index),
         Route("/observability/metrics", metrics),
         Route("/evaluations", evaluations),
+        Route("/evaluations/benchmarks", benchmarks),
+        Route("/evaluations/benchmarks/{key}", benchmarks),
+        Route("/evaluations/reports", benchmarks),
+        Route("/evaluations/reports/{key}", benchmarks),
         Route("/evaluations/{key}", evaluations),
         Route("/runs", collection, methods=["GET", "POST"]),
         Route("/runs/{key}", detail),

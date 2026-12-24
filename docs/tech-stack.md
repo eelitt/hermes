@@ -15,6 +15,7 @@ Implement from this file. Add a decision-log row before substituting a library.
 | MCP client | `langchain[mcp]` | 1.4.0 | `langchain.mcp.MCPAdapter` |
 | MCP servers | `fastmcp` | 4 | Server authoring. `mcp.run()` defaults to stdio |
 | Models | `langchain-xai` | current | Grok via `ChatXAI`. Factory in `hermes.llm` |
+| Benchmark models | `langchain-openai` | >=1.1 | Phase 9 evaluation-only `ChatOpenAI` with tool calling and structured responses |
 | Schemas | `pydantic` | 2 | State payloads, tool I/O, settings |
 | Settings | `pydantic-settings` | 2 | `.env` plus process environment |
 | CLI | `typer` | 0.12 | `run`, `resume`, `watchlist`, `eval`. Phase 7 adds `serve` |
@@ -73,7 +74,7 @@ Declare `fastmcp` directly even if `langchain[mcp]` already pulls it in. Server 
 | Passing through an upstream server's full tool list | The client keeps a named read allowlist. GitHub writes and EDGAR's query tools are dropped. |
 | CoinGecko's hosted MCP server | More than 70 tools on a shared public limit. Crypto tools on `hermes.servers.market` are the crypto surface. |
 | ORM | The small local schema needs only `sqlite3` transactions. |
-| Ollama and `langchain-ollama` | Hermes uses xAI models only. A run needs `XAI_API_KEY`. |
+| Ollama and `langchain-ollama` | Ordinary research uses xAI models only. A run needs `XAI_API_KEY`. |
 
 ## Decision log
 
@@ -108,3 +109,4 @@ Declare `fastmcp` directly even if `langchain[mcp]` already pulls it in. Server 
 | D27 | 2026-12-19 | Bundle Inter and Newsreader via `@fontsource-variable/inter` and `@fontsource-variable/newsreader` so the operator page makes no remote font requests. |
 | D28 | 2026-12-23 | Phase 8 keeps versioned JSON spans and derives local dashboards from them to preserve offline recovery. Use integer Grok USD ticks for exact accounting. Optional `opentelemetry-sdk` and `opentelemetry-exporter-otlp-proto-http` send only allowlisted metadata to a collector without a required account. |
 | D29 | 2026-12-23 | Phase 8.1 preserves damaged traces before rebuilding from checkpoints and run rows under the runner lock. Mark missing history explicitly so recovery keeps durable approvals without inventing calls or costs. |
+| D30 | 2026-12-23 | Phase 9 isolates serial, paid Grok and OpenAI benchmarks from live research. Declare langchain-openai directly for model injection. Use synthetic in-process MCP data and fixed Analyst cases to compare decisions reproducibly. Publish only local, allowlisted summaries after full runs. |

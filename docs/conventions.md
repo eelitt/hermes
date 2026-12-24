@@ -41,6 +41,10 @@ A run fails at startup when `XAI_API_KEY` or `HERMES_LLM_MODEL` is empty, and th
 - Raise a dedicated `HermesError` for expected failures at the CLI boundary. Tool code returns the error envelope from `mcp.md` instead of raising for upstream faults.
 - Comments explain a constraint that the code cannot say by itself, such as a rate-limit or a checkpoint setting. Leave the rest to names.
 
+## Phase 9 benchmark CLI
+
+`uv run hermes benchmark --model grok:MODEL_ID --model openai:MODEL_ID` runs the [fixed benchmark](evaluation.md#fixed-agent-benchmark). Supply one or more distinct models. Use `XAI_API_KEY` and/or `OPENAI_API_KEY` for selected providers. Confirm the paid scenario count interactively. Use positive `--repeats` (default 1) and optional positive `--limit` to run a prefix privately. Exit nonzero on task failures or incomplete execution.
+
 ## Verification
 
 Run from the repository root (PowerShell on Windows) once Phase 0 exists:

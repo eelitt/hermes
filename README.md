@@ -58,7 +58,7 @@ Hermes does **not** execute trades, connect to exchanges, or manage portfolios. 
 
 ### Operator interface
 
-The UI includes a run detail view and a board for following queued and active runs, with Normal and Admin modes.
+Hermes is a local-first, single-user application. Use **Researcher** for plain-language results and approvals or **Developer** for traces, costs and evaluations. Both views share your runs, permissions and approval decisions.
 
 ![Hermes run detail](https://github.com/user-attachments/assets/c57e2b8c-2777-4fb9-847a-a266f833a539)
 
@@ -288,7 +288,7 @@ The operator UI supports:
 - Reviewing research results and generated reports.
 - Approving or rejecting proposed writes.
 - Resuming interrupted runs.
-- Switching between a plain-language Normal view and a technical Admin view.
+- Switching between a plain-language Researcher view and a technical Developer view.
 
 The server binds to localhost and uses the same local data directory as the CLI.
 
@@ -345,11 +345,11 @@ Build the [operator UI](#run-the-operator-ui) first. To try the dashboards witho
 uv run python tests/observability_demo.py
 ```
 
-Open [the temporary demo](http://127.0.0.1:8766), switch to **Admin** and select **Operations → demo**. Expand the planner retry, inspect the failed quote under **Issues**, then find the successful quote in round two. **Approvals** shows two scripted responses through the manual approval path, including the report export. Under **Evaluations**, compare the latest report with the preceding one and open `demo-watch`. The synthetic regression simulates a missing stored watch. Stop with Ctrl+C to discard the temporary data. Use the regular operator for new research.
+Open [the temporary demo](http://127.0.0.1:8766), switch to **Developer** and select **Operations → demo**. Expand the planner retry, inspect the failed quote under **Issues**, then find the successful quote in round two. **Approvals** shows two scripted responses through the manual approval path, including the report export. Under **Evaluations**, compare the latest report with the preceding one and open `demo-watch`. The synthetic regression simulates a missing stored watch. Stop with Ctrl+C to discard the temporary data. Use the regular operator for new research.
 
 The comparison also shows a recovered task and tasks present in only one report. Open `demo-added` to see incomplete history and partial totals. Unknown coverage suppresses cost deltas.
 
-For your own runs, choose **Admin → Execution trace** or run `uv run hermes trace THREAD_ID`. A tool links to its requesting model call and shows its direct fee. Model usage is charged once even if the response requested several tools. **Operations** shows confirmed success rates, uncertain writes, research depth, approvals, latency and cost coverage. **Evaluations** reads saved golden reports without starting a paid evaluation.
+For your own runs, choose **Developer → Execution trace** or run `uv run hermes trace THREAD_ID`. A tool links to its requesting model call and shows its direct fee. Model usage is charged once even if the response requested several tools. **Operations** shows confirmed success rates, uncertain writes, research depth, approvals, latency and cost coverage. **Evaluations** reads saved golden reports without starting a paid evaluation.
 
 If a trace is damaged, the runner preserves its bytes in a private `.corrupt` file before rebuilding available history. Pending actions still follow the saved checkpoint. If preservation fails, check access to the run directory and restart the operator or retry CLI resume. Keep backups private.
 
@@ -383,9 +383,26 @@ $env:OTEL_EXPORTER_OTLP_TRACES_ENDPOINT = "http://127.0.0.1:4318/v1/traces"
 uv run --group observability hermes serve
 ```
 
-Start a normal research run and match the trace ID in Admin to the collector output. A compatible Jaeger OTLP/HTTP endpoint also works. Only operation metadata leaves Hermes through this exporter. Keep any authentication headers in the environment. Golden evaluation export requires the additional `HERMES_OTEL_EVAL_ENABLED=true` setting. Both export flags default to false. Run `uv run --group observability pytest` for the offline exporter checks.
+Start a normal research run and match the trace ID in Developer to the collector output. A compatible Jaeger OTLP/HTTP endpoint also works. Only operation metadata leaves Hermes through this exporter. Keep any authentication headers in the environment. Golden evaluation export requires the additional `HERMES_OTEL_EVAL_ENABLED=true` setting. Both export flags default to false. Run `uv run --group observability pytest` for the offline exporter checks.
 
 ## Run the evaluation suite
+
+### Agent benchmark
+
+Compare models on 20 fixed scenarios with synthetic market data. Real model calls cost money. Each scenario can make several calls. Set `XAI_API_KEY` for Grok and `OPENAI_API_KEY` for OpenAI in your local environment. Replace the example model IDs with tool-capable models available to your accounts.
+
+```powershell
+uv run hermes benchmark --model grok:GROK_MODEL_ID --limit 1
+uv run hermes benchmark --model grok:GROK_MODEL_ID --model openai:OPENAI_MODEL_ID
+```
+
+Confirm the scenario count when prompted. Use `--repeats 2` to check consistency. Prices can use provider-qualified model IDs in `HERMES_PRICING_FILE`. The cost comparison requires complete pricing. Each graph task uses an isolated temporary watchlist.
+
+Open **Developer → Evaluations → Agent evals** to inspect results, select a baseline and compare model decisions with the safeguards applied. **Researcher → Agent report** shows the newest full benchmark with optional technical details and earlier reports. Refresh to see newly completed evaluations.
+
+Full runs publish locally even when some tasks fail. Limited, interrupted, simulated and provider-failed runs stay out of report history. Researcher and Developer are display modes sharing the same local authorization. Nothing is hosted online. The benchmark checks structured evidence and decisions. It cannot verify every sentence or predict investment returns.
+
+### Live market checks
 
 The repository includes five live golden tasks covering crypto research, equity research, watchlist actions, and scope enforcement.
 

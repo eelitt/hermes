@@ -1,0 +1,17 @@
+.report-filter select, .report-filter input { min-width: 0; max-width: 100% }
+.dashboard .agent-summary { padding: clamp(18px, 4vw, 42px); overflow-wrap: anywhere }
+.agent-summary h2 { font: 520 clamp(27px, 4vw, 38px)/1.15 var(--title); margin-top: 12px }
+.agent-summary p { max-width: 74ch; margin: 12px 0 }
+.agent-summary button { overflow-wrap: anywhere; max-width: 100% }
+.agent-scores { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 20px 36px; margin: 26px 0 }
+.agent-scores .row { font-size: 14px; flex-wrap: wrap }
+.agent-scores progress { display: block; width: 100%; height: 9px; margin-top: 8px; border: 0; background: var(--wash); border-radius: 6px; overflow: hidden; accent-color: var(--teal) }
+.agent-scores progress::-webkit-progress-bar { background: var(--wash) }
+.agent-scores progress::-webkit-progress-value { background: var(--teal); border-radius: 6px }
+.agent-note { color: var(--muted); font-size: 14px }
+.dashboard .inspection { overflow-wrap: anywhere }
+@media(max-width:760px) {
+  .agent-scores { grid-template-columns: 1fr }
+  .dashboard .row { flex-wrap: wrap }
+  .dashboard label { max-width: 100% }
+}

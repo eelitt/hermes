@@ -5,8 +5,8 @@ import { friendly } from './plain'
 const lastRects = new Map<string, DOMRect>()
 
 function BoardCard({
-  row, current, admin, onOpen,
-}: { row: Run; current: boolean; admin: boolean; onOpen: (id: string) => void }) {
+  row, current, developer, onOpen,
+}: { row: Run; current: boolean; developer: boolean; onOpen: (id: string) => void }) {
   const ref = useRef<HTMLButtonElement>(null)
   const fill = Math.round(phaseProgress(row) * 100)
   useLayoutEffect(() => {
@@ -26,8 +26,8 @@ function BoardCard({
   })
   return <button ref={ref} className="card board-card" data-run={row.id} aria-current={current} onClick={() => onOpen(row.id)}>
     <span className={`status ${row.stage}`}>
-      {admin ? labels[row.stage] : friendly[row.stage]}
-      {admin && row.stage === 'queued' && ` · ${row.queue_position}`}
+      {developer ? labels[row.stage] : friendly[row.stage]}
+      {developer && row.stage === 'queued' && ` · ${row.queue_position}`}
     </span>
     <span className="goal">{row.goal}</span>
     <span className="meter" aria-hidden="true">
@@ -37,14 +37,14 @@ function BoardCard({
 }
 
 export function Board({
-  runs, current, admin, onOpen,
-}: { runs: Run[]; current?: string; admin: boolean; onOpen: (id: string) => void }) {
+  runs, current, developer, onOpen,
+}: { runs: Run[]; current?: string; developer: boolean; onOpen: (id: string) => void }) {
   return <div className="columns">
     {Object.entries(columns).map(([key, name]) => {
       const rows = runs.filter(row => column(row) === key)
       return <section key={key}>
         <h2><span className={`status ${key}`}>{name}</span> <small>{rows.length}</small></h2>
-        {rows.map(row => <BoardCard key={row.id} row={row} current={row.id === current} admin={admin} onOpen={onOpen} />)}
+        {rows.map(row => <BoardCard key={row.id} row={row} current={row.id === current} developer={developer} onOpen={onOpen} />)}
         {!rows.length && <div className="blank">No runs</div>}
       </section>
     })}

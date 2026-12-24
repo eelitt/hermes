@@ -56,6 +56,13 @@ class Trace:
     def __init__(self, settings: Settings, run_id: str, goal: str, reads: list[str]) -> None:
         self.settings = settings
         self.rates = pricing.load_rates(settings.pricing_file)
+        if provider := settings._benchmark_provider:
+            cards = self.rates.get("models", {})
+            qualified = f"{provider}:{settings.llm_model}"
+            if qualified in cards:
+                cards[settings.llm_model] = cards[qualified]
+            elif provider != "grok":
+                cards.pop(settings.llm_model,None)
         self.segment: dict | None = None
         self.current_node: dict | None = None
         self.starts: dict[str, float] = {}
@@ -81,7 +88,10 @@ class Trace:
             "goal": goal,
             "status": "running",
             "error": None,
-            "llm": {"provider": "grok", "model": settings.llm_model},
+            "llm": {
+                "provider": settings._benchmark_provider or "grok",
+                "model": settings.llm_model,
+            },
             "prompt_hashes": {
                 name: hashlib.sha256(text.encode()).hexdigest() for name, text in texts.items()
             },
@@ -414,6 +424,11 @@ def tool_call(
             error_code=call["error_code"],
             duration_ms=call["duration_ms"],
         )
+
+
+def benchmark_decision(**decision: Any) -> None:
+    if (trace := _current.get()) and trace.settings._benchmark_provider:
+        trace.data.setdefault("decisions", []).append(decision)
 
 
 def checker_applied(*, demotions: dict[str, str], **counts: int | bool) -> None:

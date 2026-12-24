@@ -15,6 +15,8 @@ All runtime files live under `HERMES_DATA_DIR`, default `./data`, which is gitig
 | `runs/<run-id>.lock` | `hermes.runs` | CLI process lock for the run; the OS releases ownership on exit |
 | `logs/hermes.jsonl` | `hermes.tracing` | Append-only event log across runs |
 | `evals/<timestamp>.json` | `hermes eval` | One eval report. Gitignored with the rest of `data/` |
+| `benchmarks/<timestamp>.json` | `hermes benchmark` | Phase 9 private serial attempt, task definitions, model settings, versions, scores and structured decision diagnostics. Atomically replace after each task. Interrupted records stay incomplete. |
+| `reports/<timestamp>.json` | `hermes benchmark` | Immutable local summary of a complete full benchmark. Keep model IDs, versions, scenario titles, pass checks, counts, latency and model cost. Exclude goals, model text, traces, credentials, paths and internal errors. |
 | `serve.lock` | `hermes serve` | Phase 7 process lock. Body in `architecture.md` |
 
 `hermes.runs` creates the data directory before it compiles the graph. The local server creates it again if a test invokes the server alone. Enable WAL on `hermes.db`:

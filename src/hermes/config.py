@@ -1,7 +1,7 @@
 import os
 from pathlib import Path
 
-from pydantic import Field, field_validator
+from pydantic import Field, PrivateAttr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -24,6 +24,10 @@ class Settings(BaseSettings):
     )
 
     xai_api_key: str = Field(default="", validation_alias="XAI_API_KEY", repr=False)
+    openai_api_key: str = Field(
+        default="", validation_alias="OPENAI_API_KEY", repr=False, exclude=True
+    )
+    _benchmark_provider: str | None = PrivateAttr(default=None)
     tavily_api_key: str = Field(default="", validation_alias="TAVILY_API_KEY", repr=False)
     coingecko_api_key: str = Field(default="", validation_alias="COINGECKO_API_KEY", repr=False)
     edgar_user_agent: str = Field(default="", validation_alias="EDGAR_USER_AGENT")

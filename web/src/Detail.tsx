@@ -38,7 +38,7 @@ function Arguments({ action }: { action: Proposal }) {
   </>
 }
 
-function Export({ run, admin }: { run: Run; admin: boolean }) {
+function Export({ run, developer }: { run: Run; developer: boolean }) {
   const [text, setText] = useState<string | null>(null)
   const [error, setError] = useState('')
   async function read() {
@@ -51,11 +51,11 @@ function Export({ run, admin }: { run: Run; admin: boolean }) {
   }
   return <section>
     <div className="row">
-      <h2>{admin ? 'Markdown export' : 'Research report'}</h2>
-      <button onClick={read}>{admin ? 'View export' : 'Read the report'}</button>
+      <h2>{developer ? 'Markdown export' : 'Research report'}</h2>
+      <button onClick={read}>{developer ? 'View export' : 'Read the report'}</button>
     </div>
-    {admin && <small>{run.artifact_path}</small>}
-    {error && <p role="alert">{admin ? error : "The report isn't ready yet."}</p>}
+    {developer && <small>{run.artifact_path}</small>}
+    {error && <p role="alert">{developer ? error : "The report isn't ready yet."}</p>}
     {text !== null && <pre>{text}</pre>}
   </section>
 }
@@ -90,9 +90,9 @@ function PlainApproval({ action }: { action: Proposal }) {
   </>
 }
 
-type Props = Pick<ReturnType<typeof useRuns>, 'post' | 'busy' | 'progress'> & { run: Run; admin: boolean; initialTrace: boolean }
+type Props = Pick<ReturnType<typeof useRuns>, 'post' | 'busy' | 'progress'> & { run: Run; developer: boolean; initialTrace: boolean }
 
-export function Detail({ run, post, busy, progress, admin, initialTrace }: Props) {
+export function Detail({ run, post, busy, progress, developer, initialTrace }: Props) {
   const [trace, setTrace] = useState(initialTrace)
   const { pending_interrupt: pending, analysis, plan } = run
   const url = path(run.id)
@@ -103,15 +103,15 @@ export function Detail({ run, post, busy, progress, admin, initialTrace }: Props
   }
   const controls = <>
     {['queued', 'planning', 'researching', 'analyzing', 'awaiting_approval'].includes(run.stage) &&
-      <button disabled={busy} onClick={() => post(`${url}/cancel`)}>{admin ? 'Cancel' : 'Stop'}</button>}
+      <button disabled={busy} onClick={() => post(`${url}/cancel`)}>{developer ? 'Cancel' : 'Stop'}</button>}
     {run.stage === 'stopped' &&
-      <button disabled={busy} className="primary" onClick={() => post(`${url}/resume`)}>{admin ? 'Resume' : 'Try again'}</button>}
+      <button disabled={busy} className="primary" onClick={() => post(`${url}/resume`)}>{developer ? 'Resume' : 'Try again'}</button>}
   </>
   const decisions = pending && <div className="buttons">
-    <button disabled={busy} onClick={() => decide(false)}>{admin ? 'Reject' : 'Skip'}</button>
-    <button disabled={busy} className="primary" onClick={() => decide(true)}>{admin ? 'Approve' : 'Save'}</button>
+    <button disabled={busy} onClick={() => decide(false)}>{developer ? 'Reject' : 'Skip'}</button>
+    <button disabled={busy} className="primary" onClick={() => decide(true)}>{developer ? 'Approve' : 'Save'}</button>
   </div>
-  if (!admin) {
+  if (!developer) {
     const note = activity(progress, run)
     const problem = friendlyError(run.error, run.stage)
     return <div className="detail plain">
@@ -127,7 +127,7 @@ export function Detail({ run, post, busy, progress, admin, initialTrace }: Props
         <PlainApproval action={pending} />
         {decisions}
       </section>}
-      {run.artifact_path && <Export run={run} admin={false} />}
+      {run.artifact_path && <Export run={run} developer={false} />}
       {analysis && <section>
         <h2>What we found</h2>
         <p>{analysis.summary}</p>
@@ -159,7 +159,7 @@ export function Detail({ run, post, busy, progress, admin, initialTrace }: Props
       <button aria-pressed={trace} onClick={() => setTrace(true)}>Execution trace</button>
     </div>
     {trace ? <LiveTrace url={url} progress={progress} run={run}/> : <>
-    {run.artifact_path && <Export run={run} admin />}
+    {run.artifact_path && <Export run={run} developer />}
     {analysis && <section>
       <h2>Analysis</h2>
       <p>{analysis.summary}</p>

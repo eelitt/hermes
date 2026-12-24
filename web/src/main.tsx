@@ -8,6 +8,7 @@ import { friendly } from './plain'
 import { Contours, Icon } from './graphics'
 import { Detail } from './Detail'
 import { Operations, Evaluations } from './Observability'
+import { AgentReports, EvaluationTabs } from './AgentReports'
 import { Board } from './Board'
 
 const examples = [
@@ -16,13 +17,14 @@ const examples = [
   ['watch', 'Watchlist', 'Research Microsoft (MSFT) and save it to my watchlist with entry criteria.'],
 ] as const
 
-type Mode = 'normal' | 'admin'
+type Mode = 'researcher' | 'developer'
 
 function readMode(): Mode {
-  return localStorage.getItem('hermes.ui.mode') === 'admin' ? 'admin' : 'normal'
+  const saved = localStorage.getItem('hermes.ui.mode')
+  return saved === 'developer' || saved === 'admin' ? 'developer' : 'researcher'
 }
 
-function Composer({ post, busy, admin, notice }: Pick<ReturnType<typeof useRuns>, 'post' | 'busy' | 'notice'> & { admin: boolean }) {
+function Composer({ post, busy, developer, notice }: Pick<ReturnType<typeof useRuns>, 'post' | 'busy' | 'notice'> & { developer: boolean }) {
   const [goal, setGoal] = useState('')
   const [auto, setAuto] = useState(false)
   const input = useRef<HTMLTextAreaElement>(null)
@@ -48,9 +50,9 @@ function Composer({ post, busy, admin, notice }: Pick<ReturnType<typeof useRuns>
           if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) e.currentTarget.form?.requestSubmit()
         }}/>
       <div className="toolbar">
-        <label title={admin ? 'Allow watchlist saves, notes and exports without asking for this run' : 'Save to the watchlist and write the report without asking'}>
+        <label title={developer ? 'Allow watchlist saves, notes and exports without asking for this run' : 'Save to the watchlist and write the report without asking'}>
           <input type="checkbox" role="switch" checked={auto} onChange={e => setAuto(e.target.checked)} disabled={busy}/>
-          {admin ? 'Auto-approve writes' : 'Save without asking'}
+          {developer ? 'Auto-approve writes' : 'Save without asking'}
         </label>
         <button className="primary" disabled={busy || !goal.trim()}>{busy ? 'Starting…' : 'Start run'} <Icon name="arrow" /></button>
       </div>
@@ -76,7 +78,7 @@ function App() {
   const [query, setQuery] = useState('')
   const [drawer, setDrawer] = useState(false)
   const [mode, setMode] = useState<Mode>(readMode)
-  const admin = mode === 'admin'
+  const developer = mode === 'developer'
   const filtered = runs.filter(row => row.goal.toLowerCase().includes(query.trim().toLowerCase()))
   useEffect(() => { localStorage.setItem('hermes.ui.mode', mode) }, [mode])
   function open(id: string | null) {
@@ -92,8 +94,8 @@ function App() {
   function card(row: Run) {
     return <button key={row.id} className="card" aria-current={row.id === run?.id} onClick={() => open(row.id)}>
       <span className={`status ${row.stage}`}>
-        {admin ? labels[row.stage] : friendly[row.stage]}
-        {admin && row.stage === 'queued' && ` · ${row.queue_position}`}
+        {developer ? labels[row.stage] : friendly[row.stage]}
+        {developer && row.stage === 'queued' && ` · ${row.queue_position}`}
       </span>
       <span>{row.goal}</span>
     </button>
@@ -103,19 +105,21 @@ function App() {
     <header>
       <button className="mobile" aria-label="Run history" aria-expanded={drawer} onClick={() => {show(''); setBoard(false); setDrawer(!drawer)}}><Icon name={drawer ? 'close' : 'menu'}/></button>
       <div className="brand"><img src="/wing.svg" alt="" />Hermes</div>
-      <nav className={admin ? 'operator-nav' : ''}>
+      <nav className="operator-nav">
         {(['detail','board'] as const).map(view => <button key={view} aria-pressed={!dashboard && board === (view === 'board')}
           onClick={() => { show(''); setDrawer(false); setBoard(view === 'board') }}>
           <Icon name={view}/>{view === 'board' ? 'Board' : 'Detail'}
         </button>)}
-        {admin && ['Operations','Evaluations'].map(name => <button key={name} aria-pressed={dashboard === name}
+        {(developer ? ['Operations','Evaluations'] : ['Agent report']).map(name => <button key={name} aria-pressed={dashboard === name}
           onClick={() => {setBoard(false); setDrawer(false); show(name)}}>{name}</button>)}
       </nav>
       <div className="header-end">
         <div className="mode" role="group" aria-label="View mode">
-          {(['normal', 'admin'] as const).map(value =>
-            <button key={value} aria-pressed={mode === value} onClick={() => {show(''); setMode(value)}}>
-              {value === 'admin' ? 'Admin' : 'Normal'}
+          {(['researcher', 'developer'] as const).map(value =>
+            <button key={value} aria-pressed={mode === value}
+              title={value === 'developer' ? 'Inspect execution traces, costs and evaluations' : 'Review research, approvals and reports in plain language'}
+              onClick={() => {show(''); setMode(value)}}>
+              {value === 'developer' ? 'Developer' : 'Researcher'}
             </button>)}
         </div>
         <span className={`connection ${connected ? 'online' : ''}`} role="status">
@@ -124,12 +128,13 @@ function App() {
       </div>
     </header>
     {connected === false && <div role="alert">Cannot load runs. Check the local Hermes server and reload to renew access. Retrying…</div>}
-    {error && <div role="alert">{admin ? error : 'Something went wrong. Try again.'}<button aria-label="Dismiss" onClick={() => setError('')}><Icon name="close"/></button></div>}
-    {admin && dashboard === 'Operations' && <Operations open={open}/>}
-    {admin && dashboard === 'Evaluations' && <Evaluations/>}
+    {error && <div role="alert">{developer ? error : 'Something went wrong. Try again.'}<button aria-label="Dismiss" onClick={() => setError('')}><Icon name="close"/></button></div>}
+    {developer && dashboard === 'Operations' && <Operations open={open}/>}
+    {developer && dashboard === 'Evaluations' && <EvaluationTabs><Evaluations/></EvaluationTabs>}
+    {!developer && dashboard === 'Agent report' && <main className="detail dashboard"><h1>Agent report</h1><AgentReports/></main>}
     {board && <main className="board">
       <div className="row"><h1>Run board</h1>{newRun}</div>
-      <Board runs={runs} current={run?.id} admin={admin} onOpen={open} />
+      <Board runs={runs} current={run?.id} developer={developer} onOpen={open} />
     </main>}
     <div className="workspace" hidden={board || !!dashboard}>
       <aside className={drawer ? 'expanded' : ''}>
@@ -144,8 +149,8 @@ function App() {
         </div>}
       </aside>
       <main>
-        <div hidden={!!run}><Composer post={state.post} busy={state.busy} admin={admin} notice={state.notice}/></div>
-        {!dashboard && !board && run && <Detail initialTrace={traceId === run.id} key={run.id} {...state} run={run} admin={admin}/>}
+        <div hidden={!!run}><Composer post={state.post} busy={state.busy} developer={developer} notice={state.notice}/></div>
+        {!dashboard && !board && run && <Detail initialTrace={traceId === run.id} key={run.id} {...state} run={run} developer={developer}/>}
       </main>
     </div>
   </>

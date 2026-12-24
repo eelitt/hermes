@@ -56,6 +56,7 @@ Create files only in their roadmap phase. Do not introduce parallel packages. Pa
 | `pricing.py`, `observability.py` | Per-call accounting, sanitized trace projection, read-only cached metrics and report queries |
 | `telemetry.py` | Optional metadata-only OTLP exporter |
 | `../../tests/observability_demo.py` | Disposable offline UI with synthetic history |
+| `../../evals/` | Phase 9 benchmark orchestration, synthetic fixtures, quality scoring and report projections. Use one filtered in-process MCP adapter per graph task, an isolated local server and no live market clients. |
 
 Repository root: `tests/`, `evals/harness.py`, `evals/golden/tasks.jsonl`, ignored `data/`, and Phase 7 `web/`. Graph and server modules never import each other.
 

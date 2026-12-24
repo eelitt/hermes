@@ -44,5 +44,7 @@ def analyst() -> str:
         "at most 300 characters. For passes set thesis and entry_criteria to null and risks to []. "
         "Keep the summary and each field concise. "
         "Request another round only "
-        "for missing evidence. Provide separate note content only if requested."
+        "for missing, retryable evidence with rounds, reads and turns remaining. "
+        "List each unresolved planned asset read in missing_evidence as tool:asset. "
+        "Provide separate note content only if requested."
     )

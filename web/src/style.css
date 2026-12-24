@@ -188,6 +188,9 @@ dt, .fact { color: var(--muted); font-size: 13px }
   .columns { grid-template-columns: 1fr; gap: 20px }
 }
 @media(max-width: 470px) {
+  header:has(.operator-nav) { padding-inline: 8px; column-gap: 5px }
+  .header-end { gap: 6px }
+  .mode button { font-size: 12px; padding: 6px }
   nav svg, .toolbar button svg { display: none }
   .contours { width: 42% }
   .toolbar button { white-space: nowrap; font-size: 13px }

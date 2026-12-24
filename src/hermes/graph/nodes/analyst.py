@@ -9,7 +9,7 @@ from hermes.domain.models import NoteSave, WatchAdd
 from hermes.graph import prompts
 from hermes.graph.nodes.evidence import identities, membership
 from hermes.graph.nodes.planner import export_action
-from hermes.graph.routing import CRYPTO, EQUITY, can_retry
+from hermes.graph.routing import CRYPTO, EQUITY, MAX_TURNS, attempts, can_retry, keys
 from hermes.graph.state import (
     CRYPTO_FIELDS,
     EQUITY_FIELDS,
@@ -25,7 +25,7 @@ from hermes.graph.state import (
     WatchCandidate,
 )
 from hermes.llm import structured, validation_code
-from hermes.tracing import checker_applied
+from hermes.tracing import benchmark_decision, checker_applied
 
 
 def _evidence(notes: list[ResearchNote]) -> list[dict]:
@@ -208,6 +208,11 @@ async def analyst(state: State, model: Any, settings: Settings, run_id: str) -> 
     plan = state["plan"]
     assert plan
     context = {"plan": plan.model_dump(), "evidence": _evidence(state["notes"])}
+    context["remaining"] = {
+        "rounds": settings.max_research_rounds - state["research_rounds"],
+        "reads": settings.max_tool_calls - state["reads_used"],
+        "turns": MAX_TURNS - state["research_turns_used"],
+    }
     try:
         draft = await structured(
             model,
@@ -220,7 +225,28 @@ async def analyst(state: State, model: Any, settings: Settings, run_id: str) -> 
         )
     except ValueError as exc:
         return {"error": str(exc)}
+    original = [b.source for b in draft.briefs]
     analysis, demotions = check(state, draft, settings, run_id)
+    if settings._benchmark_provider:
+        seen = attempts(state["notes"])
+        missing = sorted(
+            {
+                f"{tool}:{asset}"
+                for step in plan.steps
+                for step_id, tool, asset in keys(step)
+                if asset and seen.get((step_id, tool, asset)) != "ok"
+            }
+        )
+        benchmark_decision(
+            sources=original,
+            checked_sources=[b.source for b in analysis.briefs],
+            gaps=draft.missing_evidence,
+            missing=missing,
+            requested=draft.needs_more_research,
+            routed=analysis.needs_more_research,
+            eligible=can_retry(state, settings),
+            demoted=len(demotions),
+        )
     proposed = {b.source for b in draft.briefs}
     checker_applied(
         demotions=demotions,

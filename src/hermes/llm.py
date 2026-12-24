@@ -4,6 +4,7 @@ from typing import Any
 
 from langchain_core.exceptions import OutputParserException
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
+from langchain_openai import ChatOpenAI
 from langchain_xai import ChatXAI
 from pydantic import BaseModel, ValidationError
 
@@ -61,7 +62,10 @@ async def structured[T: BaseModel](
     messages: list[BaseMessage],
     check: Callable[[T], None] | None = None,
 ) -> T:
-    bound = model.with_structured_output(schema, include_raw=True)
+    if isinstance(model, ChatOpenAI):
+        bound = model.with_structured_output(schema, include_raw=True, method="function_calling")
+    else:
+        bound = model.with_structured_output(schema, include_raw=True)
     for attempt in range(2):
         with llm_call(retry=bool(attempt), structured=True) as call:
             try:

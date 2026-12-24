@@ -31,7 +31,7 @@ const tokens = (u:Usage) => (u.prompt_tokens ?? '—')+' / '+(u.completion_token
 const label = (name:string) => name.replaceAll('_',' ')
 const stamp = (id:string) => id.replace(/^(....)(..)(..)T(..)(..)(..)......Z$/, '$1-$2-$3 $4:$5:$6 UTC')
 
-function useData<T>(url:string, revision?:unknown, extra?:unknown) {
+export function useData<T>(url:string, revision?:unknown, extra?:unknown) {
   const [result,set] = useState<{url:string;value?:T;error?:string;unreadable?:number}>({url:''})
   useEffect(() => {
     if (!url) return
@@ -44,7 +44,7 @@ function useData<T>(url:string, revision?:unknown, extra?:unknown) {
   },[url,revision,extra])
   return result.url===url ? result : {url:''}
 }
-function Pending({error}:{error?:string}) {
+export function Pending({error}:{error?:string}) {
   return error ? <p role="alert">{error}</p> : <p role="status">Loading…</p>
 }
 const partial = (cost:Cost) => cost.coverage_incomplete || cost.unpriced>0
@@ -220,8 +220,7 @@ export function Evaluations() {
   const data=report.value
   const selected=data?.results[task] ?? before.value?.results[task]
   const tasks=new Set([...Object.keys(data?.results??{}),...Object.keys(before.value?.results??{})])
-  return <main className="detail dashboard">
-    <h1>Evaluations</h1>
+  return <>
     {!!unreadable && <p role="status">Unreadable reports skipped · {unreadable}</p>}
     {!reports ? <Pending error={error}/> : !reports.length ? <section>No saved golden evaluations.</section> : <>
       <section><h2>Golden task history</h2><div className="scroll"><table>
@@ -256,5 +255,5 @@ export function Evaluations() {
         {!data.legacy && <Breakdown data={data.metrics}/>}
       </>}
     </>}
-  </main>
+  </>
 }
