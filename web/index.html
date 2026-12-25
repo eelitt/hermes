@@ -2,6 +2,13 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <script>
+      const theme = localStorage.getItem('hermes.ui.theme')
+      document.documentElement.dataset.theme = theme === 'light' || theme === 'dark' ? theme
+        : matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+      document.documentElement.dataset.background = localStorage.getItem('hermes.ui.background') || 'animated'
+    </script>
+    <style>html { background:#edf3fa } html[data-theme="dark"] { background:#050914 }</style>
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Hermes · Research terminal</title>
     <link rel="icon" href="/wing.svg" />

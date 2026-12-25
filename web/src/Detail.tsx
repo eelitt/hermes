@@ -1,9 +1,11 @@
 import { LiveTrace } from './Observability'
-import { useState } from 'react'
+import { Journal, observation } from './Journal'
+import { Timeline } from './Activity'
+import { useRef, useState } from 'react'
 import {
   path, request, labels, type Brief, type Candidate, type Proposal, type Run, type useRuns,
 } from './runs'
-import { activity, approvalFields, approvalTitle, factLabel, friendly, friendlyError, keyFacts } from './plain'
+import { outcome, approvalFields, approvalTitle, factLabel, statusText, keyFacts } from './plain'
 
 function Asset({ asset }: { asset: Brief | Candidate }) {
   const brief = 'facts' in asset ? asset : null
@@ -65,16 +67,16 @@ function PlainAsset({ asset }: { asset: Brief }) {
   return <article className="plain-asset">
     <div className="row">
       <h3>{asset.name} <small>{asset.symbol}</small></h3>
-      <span className={`status ${watch ? 'done' : 'failed'}`}>{watch ? 'Worth watching' : 'Skip for now'}</span>
+      <span className="status">{watch ? 'Watchlist candidate' : 'No watchlist proposal'}</span>
     </div>
     {asset.what_it_is && asset.what_it_is !== 'unknown' && <p>{asset.what_it_is}</p>}
     <p>Already on your watchlist: {asset.already_watched == null ? 'unknown' : asset.already_watched ? 'yes' : 'no'}</p>
     {keyFacts(asset.facts).map((fact, i) => <div className="fact" key={i}>
-      <b>{factLabel(fact.field)}</b><span>{fact.value}</span>
+      <b>{factLabel(fact.field)}</b><span>{observation(asset, fact)}</span>
     </div>)}
     {asset.thesis && <p>{asset.thesis}</p>}
     {asset.risks.length > 0 && <><b>Risks</b><ul>{asset.risks.map((risk, i) => <li key={i}>{risk}</li>)}</ul></>}
-    {asset.entry_criteria && <p><b>When to buy:</b> {asset.entry_criteria}</p>}
+    {asset.entry_criteria && <p><b>Entry criteria:</b> {asset.entry_criteria}</p>}
     <p><b>What would change this:</b> {asset.flip_if}</p>
   </article>
 }
@@ -90,9 +92,9 @@ function PlainApproval({ action }: { action: Proposal }) {
   </>
 }
 
-type Props = Pick<ReturnType<typeof useRuns>, 'post' | 'busy' | 'progress'> & { run: Run; developer: boolean; initialTrace: boolean }
+type Props = Pick<ReturnType<typeof useRuns>, 'post' | 'busy' | 'progress'> & { run: Run; developer: boolean; initialTrace: boolean; edit: () => void; board: () => void }
 
-export function Detail({ run, post, busy, progress, developer, initialTrace }: Props) {
+export function Detail({ run, post, busy, progress, developer, initialTrace, edit, board }: Props) {
   const [trace, setTrace] = useState(initialTrace)
   const { pending_interrupt: pending, analysis, plan } = run
   const url = path(run.id)
@@ -101,43 +103,58 @@ export function Detail({ run, post, busy, progress, developer, initialTrace }: P
     const { action_id, tool_name } = pending
     post(`${url}/approval`, { action_id, tool_name, approved })
   }
-  const controls = <>
+  const confirm = useRef<HTMLDialogElement>(null)
+  const problem = outcome(run)
+  const stop = () => post(url + '/cancel')
+  const controls = <div className="buttons">
+    <button onClick={board}>Board</button>
+    <dialog className="confirm" ref={confirm} aria-labelledby="stop-title">
+      <h2 id="stop-title">Stop this research?</h2>
+      <p>Previously completed saves and exports will remain.</p>
+      <div className="buttons">
+        <button onClick={() => confirm.current?.close()}>Continue research</button>
+        <button disabled={busy || !['planning','researching','analyzing','awaiting_approval'].includes(run.stage)}
+          onClick={() => { confirm.current?.close(); stop() }}>Stop research</button>
+      </div>
+    </dialog>
     {['queued', 'planning', 'researching', 'analyzing', 'awaiting_approval'].includes(run.stage) &&
-      <button disabled={busy} onClick={() => post(`${url}/cancel`)}>{developer ? 'Cancel' : 'Stop'}</button>}
+      <button disabled={busy} onClick={() => run.stage === 'queued' ? stop() : confirm.current?.showModal()}>{developer ? 'Cancel' : 'Stop'}</button>}
     {run.stage === 'stopped' &&
-      <button disabled={busy} className="primary" onClick={() => post(`${url}/resume`)}>{developer ? 'Resume' : 'Try again'}</button>}
-  </>
+      <button disabled={busy} className="primary" onClick={() => post(`${url}/resume`)}>Resume research</button>}
+  </div>
+  const explanation = problem && <section className="outcome">
+    <h2>{statusText(run)}</h2>
+    <p>{problem}</p>
+    <button onClick={edit}>{plan?.in_scope === false || run.stage === 'stopped' ? 'Edit goal' : 'Start again'}</button>
+  </section>
   const decisions = pending && <div className="buttons">
     <button disabled={busy} onClick={() => decide(false)}>{developer ? 'Reject' : 'Skip'}</button>
     <button disabled={busy} className="primary" onClick={() => decide(true)}>{developer ? 'Approve' : 'Save'}</button>
   </div>
   if (!developer) {
-    const note = activity(progress, run)
-    const problem = friendlyError(run.error, run.stage)
     return <div className="detail plain">
       <div className="row">
-        <span className={`status ${run.stage}`}>{friendly[run.stage]}</span>
+        <span className={`status ${run.stage}`}>{statusText(run)}</span>
         {controls}
       </div>
-      <h1>{run.goal}</h1>
-      {problem && <p role="alert">{problem}</p>}
-      {note && run.stage !== 'done' && run.stage !== 'failed' && run.stage !== 'cancelled' &&
-        <p className="activity" role="status">{note}</p>}
+      <h1 tabIndex={-1}>{run.goal}</h1>
+      {explanation}
       {pending && <section className="approval" key={pending.action_id}>
         <PlainApproval action={pending} />
         {decisions}
       </section>}
-      {run.artifact_path && <Export run={run} developer={false} />}
-      {analysis && <section>
+      {run.stage === 'done' && plan?.in_scope && analysis
+        ? <Journal run={run} analysis={analysis} />
+        : run.artifact_path && <Export run={run} developer={false} />}
+      {run.stage !== 'done' && <Timeline run={run} progress={progress}/>}
+      {analysis && plan?.in_scope !== false && <section>
         <h2>What we found</h2>
+        {run.stage === 'done' && <small>Analyst interpretation</small>}
         <p>{analysis.summary}</p>
         {analysis.briefs.map((asset, i) => <PlainAsset asset={asset} key={i} />)}
         {analysis.gaps.length > 0 && <p>Some details were missing, so a few points may be incomplete.</p>}
       </section>}
-      {plan?.refusal_reason && <section>
-        <h2>This request is out of scope</h2>
-        <p>{plan.refusal_reason}</p>
-      </section>}
+      {run.stage === 'done' && <Timeline run={run} progress={progress}/>}
     </div>
   }
   return <div className="detail">
@@ -145,8 +162,9 @@ export function Detail({ run, post, busy, progress, developer, initialTrace }: P
       <span className={`status ${run.stage}`}>{labels[run.stage]}{run.stage === 'queued' && ` · ${run.queue_position}`}</span>
       {controls}
     </div>
-    <h1>{run.goal}</h1>
+    <h1 tabIndex={-1}>{run.goal}</h1>
     <small>Research rounds: {run.research_rounds} · Run {run.id}</small>
+    {explanation}
     {run.error && <p role="alert">{run.error}</p>}
     {progress && <pre role="status">{Object.entries(progress).filter(([, v]) => v != null).map(([k, v]) => k === 'event' ? String(v) : `${k}: ${v}`).join(' · ')}</pre>}
     {pending && <section className="approval" key={pending.action_id}>

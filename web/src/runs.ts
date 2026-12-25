@@ -15,36 +15,11 @@ export function column(run: Run) {
   return run.stage
 }
 
-function settled(steps: { status: string }[]) {
-  return steps.filter(step => step.status === 'done' || step.status === 'skipped').length
-}
-
-export function phaseProgress(run: Run) {
-  const col = column(run)
-  if (run.stage === 'done') return 1
-  if (col === 'planning') {
-    if (run.stage === 'queued') return 0.12
-    const steps = run.plan?.steps ?? []
-    return steps.length ? 0.28 + 0.72 * (settled(steps) / steps.length) : 0.4
-  }
-  if (col === 'researching') {
-    const steps = run.plan?.steps ?? []
-    if (steps.length) return Math.max(0.1, settled(steps) / steps.length)
-    return Math.min(0.9, Math.max(0.2, run.research_rounds / 2))
-  }
-  if (col === 'analyzing') return run.analysis ? 0.86 : 0.38
-  if (col === 'awaiting_approval') {
-    const total = run.actions.length
-    if (!total) return 0.18
-    const done = run.actions.filter(action => ['completed', 'rejected', 'failed'].includes(action.status)).length
-    return Math.max(0.12, done / total)
-  }
-  if (run.stage === 'failed' || run.stage === 'cancelled') {
-    if (run.analysis) return 0.7
-    if (run.plan) return 0.45
-    return 0.2
-  }
-  return 0
+export function coverage(run: Run) {
+  const steps = run.plan?.steps ?? []
+  const done = steps.filter(s => s.status === 'done').length
+  const skipped = steps.filter(s => s.status === 'skipped').length
+  return { done, skipped, total: steps.length }
 }
 
 export function liveRun(run: Run) {
@@ -116,11 +91,15 @@ export function path(id: string) {
   return `/runs/${encodeURIComponent(id)}`
 }
 
+class RequestError extends Error {
+  constructor(readonly code: string, message: string) { super(message) }
+}
+
 export async function request(url: string, init?: RequestInit) {
   const response = await fetch(url, init)
   if (!response.ok) {
     const body = await response.json().catch(() => null)
-    throw new Error(body?.error?.message || `Request failed (${response.status})`)
+    throw new RequestError(body?.error?.code, body?.error?.message || `Request failed (${response.status})`)
   }
   return response
 }
@@ -137,7 +116,8 @@ export function useRuns() {
   const [connected, setConnected] = useState<boolean | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const [notice, setNotice] = useState('')
+  const uncertain = useRef<{ id: string; goal: string; auto_approve: boolean } | null>(null)
+  const [submitting, setSubmitting] = useState(false)
   const [progress, setProgress] = useState<Progress | null>(null)
   const version = useRef(0)
   const run = runs.find(row => row.id === selected)
@@ -172,58 +152,70 @@ export function useRuns() {
     setProgress(null)
     if (!selected || !live) return
     const stream = new EventSource(`${path(selected)}/events`)
+    let disposed = false
     stream.addEventListener('snapshot', event => {
+      if (disposed) return
       const row: Run = JSON.parse(event.data)
       snapshot(row)
-      if (row.status !== 'running' || row.stage === 'stopped') stream.close()
+      if (row.status !== 'running' || row.stage === 'stopped') {
+        disposed = true
+        stream.close()
+      }
     })
-    stream.addEventListener('progress', event => setProgress(JSON.parse(event.data) as Progress))
+    stream.addEventListener('progress', event => {
+      if (!disposed) setProgress(JSON.parse(event.data) as Progress)
+    })
     stream.onerror = refresh
-    return () => stream.close()
+    return () => { disposed = true; stream.close() }
   }, [selected, live])
 
-  async function planned(id: string, row: Run) {
-    while (!row.plan && row.status !== 'failed' && row.status !== 'cancelled') {
-      await new Promise(resolve => window.setTimeout(resolve, 200))
-      row = await (await request(path(id))).json()
-      snapshot(row)
-    }
-    return row
-  }
-
-  async function post(url: string, body?: object) {
+  async function post(url: string, body?: object): Promise<Run | null> {
+    const previous = version.current
     setBusy(true)
     setError('')
-    setNotice('')
     try {
       const response = await request(url, {
         method: 'POST',
         ...(body && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
       })
-      let row: Run = await response.json()
-      snapshot(row)
-      if (url === '/runs') {
-        row = await planned(row.id, row)
-        if (row.plan?.in_scope) select(row.id)
-        else {
-          setNotice(
-            row.plan?.refusal_reason
-            || row.analysis?.summary
-            || row.error
-            || 'Hermes only researches crypto and public equities.',
-          )
-          return false
-        }
-      }
-      return true
+      const row: Run = await response.json()
+      if (previous === version.current || url === '/runs') snapshot(row)
+      return row
     } catch (err) {
-      setError((err as Error).message)
-      return false
+      if (url === '/runs' && (!(err instanceof RequestError) || !err.code)) throw err
+      setError(err instanceof RequestError ? err.message : 'Could not confirm the action. Check the latest run status.')
+      return null
     } finally {
       setBusy(false)
       refresh()
     }
   }
 
-  return { runs, run, select, post, error, setError, notice, setNotice, connected, busy, progress: live ? progress : null }
+  async function start(goal: string, auto: boolean) {
+    const saved = uncertain.current
+    const submission = saved && saved.goal === goal && saved.auto_approve === auto
+      ? saved : { id: crypto.randomUUID().replaceAll('-', ''), goal, auto_approve: auto }
+    setSubmitting(true)
+    try {
+      const row = await post('/runs', submission)
+      uncertain.current = null
+      return row
+    } catch {
+      // A lost response can hide an accepted run. Reuse its id on retry.
+      uncertain.current = submission
+      try {
+        const row: Run = await (await request(path(submission.id))).json()
+        snapshot(row)
+        uncertain.current = null
+        return row
+      } catch {
+        setError('Could not confirm the start. Retry the same request to check without duplicating it.')
+        return null
+      }
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  return { runs, run, select, start, submitting, post, error, setError, connected, busy: busy || submitting, progress: live ? progress : null }
 }

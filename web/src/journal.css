@@ -1,0 +1,74 @@
+body:has(.journal[open]) { overflow: hidden }
+.journal {
+
+  --width: min(1110px, 88%);
+  width: 100%; height: 100%; max-width: none; max-height: none;
+  padding: 0; border: 0; background: var(--sheet); color: var(--ink);
+  overscroll-behavior: contain; overflow-wrap: anywhere;
+}
+.journal-label, .journal h2 span, .journal nav span {
+  font: 600 11px/1.5 Consolas, monospace;
+  text-transform: uppercase; letter-spacing: .14em; color: var(--teal);
+}
+.journal-invite, .journal-cover {
+  background: radial-gradient(ellipse 66% 110% at 85% 180%, #06122b 97%, #79e4fd 99%, transparent 100%),
+    radial-gradient(ellipse at 82% 105%, #468db2, #25355a 33%, #081428 68%);
+  color: white; position: relative; overflow: hidden;
+}
+.journal-invite { margin: 24px auto; border-radius: 14px; padding: 23px 26px; flex-wrap: wrap }
+.journal-invite h2 { font: 500 28px/1 var(--title); margin-top: 9px }
+.journal-invite button { background: #e5faf6; color: #0c3c45; border: none }
+.journal-invite .journal-label, .journal-cover .journal-label { color: #97e3e3 }
+.journal-tools { position: sticky; top: 0; z-index: 2; background: #071125; color: white; border-bottom: 1px solid #ffffff20 }
+.journal-tools .row { width: var(--width); margin: auto; min-height: 56px }
+.journal-tools button { background: none; border: 0; padding: 9px 0; font-size: 13px }
+.journal-tools button:hover { color: #9af4ee; background: none }
+.journal-tools select { display: none }
+.journal-cover canvas, .journal-cover::after { position: absolute; inset: 0; width: 100%; height: 100% }
+.journal-cover::after { content: ''; background: linear-gradient(90deg, #061126e6, #06112688 42%, transparent 72%) }
+.journal-cover svg { position: absolute; width: 44%; right: -3%; top: -4%; color: #c4f7ff66 }
+.journal-heading { position: relative; z-index: 1; width: var(--width); margin: auto; padding: clamp(62px, 7vw, 112px) 0 }
+.journal-heading h1 { margin: 24px 0; max-width: 65%; font-size: clamp(38px, 4.5vw, 68px); text-wrap: balance }
+.journal-heading span { font-size: 14px; color: #dcf4ff; font-variant-numeric: tabular-nums }
+.journal-body { width: var(--width); margin: auto; display: grid; grid-template-columns: 23% minmax(0, 740px); gap: 7%; padding: 58px 0 15vh }
+.journal nav { position: sticky; top: 94px; align-self: start; max-height: calc(100dvh - 116px); overflow: auto; display: block; padding: 0; background: transparent; border-radius: 0 }
+.journal nav .journal-label { margin-bottom: 16px }
+.journal nav button { width: 100%; text-align: left; justify-content: flex-start; padding: 11px; border-left: 2px solid var(--line); border-radius: 0; gap: 12px }
+.journal nav button[aria-current] { border-color: var(--teal); color: var(--teal); background: var(--wash) }
+.journal section { scroll-margin-top: 95px; outline: none }
+.journal section + section { margin-top: 48px; border-top: 1px solid var(--line); padding-top: 42px }
+.journal h2 { font: 525 clamp(32px, 3.2vw, 44px)/1.1 var(--title); display: flex; gap: 16px; align-items: baseline; margin-bottom: 24px }
+.journal h3 { margin: 26px 0 8px }
+.journal p, .journal li { font-size: 16px; line-height: 1.75; white-space: pre-wrap; margin: 10px 0 }
+.journal ul { padding-left: 22px }
+.journal .journal-lead { font: 430 23px/1.55 var(--title); margin: 14px 0 }
+.journal small { display: block; font: 400 13px/1.55 'Inter Variable', sans-serif; color: var(--muted); margin-top: 4px }
+.journal .interpretation { margin-top: 26px; padding: 22px; background: var(--wash); border-left: 2px solid var(--teal) }
+.journal dl > div { display: grid; grid-template-columns: 1fr minmax(0, 45%); gap: 12px; align-items: center; padding: 13px 0; border-bottom: 1px solid var(--line) }
+.journal dt, .journal th { color: var(--ink); font-size: 15px; font-weight: 560; text-align: left }
+.journal dd, .journal td { font: 15px/1.5 Consolas, monospace; text-align: right }
+.journal table { table-layout: fixed; border-collapse: collapse; width: 100% }
+.journal caption { text-align: left; margin: 25px 0 8px; font-weight: 630 }
+.journal th, .journal td { border-bottom: 1px solid var(--line); padding: 12px 0 }
+.journal th { width: 40% }
+.journal td:last-child { width: 28% }
+.scale { margin: 0 14px; height: 7px; background: var(--track); position: relative }
+.scale.signed::before { content: ''; position: absolute; inset: -5px 50%; width: 1px; background: #637774 }
+.scale i { position: absolute; height: 100%; background: var(--teal) }
+@media(max-width: 800px) {
+  .journal-body { display: block; padding-top: 36px }
+  .journal nav { display: none }
+  .journal-tools select { display: block; width: var(--width); margin: 0 auto 10px; padding: 7px; background: #12233d; color: white; border: 1px solid #506079; border-radius: 6px; font: inherit }
+  .journal-tools button { font-size: 12px }
+  .journal-heading { padding: 44px 0 108px }
+  .journal-heading h1 { max-width: none; font-size: 36px }
+  .journal-cover svg { width: 65%; top: auto; bottom: -7% }
+  .journal-cover::after { background: linear-gradient(#061126dd, #06112688 65%, transparent) }
+  .journal section { scroll-margin-top: 120px }
+  .journal .journal-lead { font-size: 21px }
+  .journal tr { display: grid; grid-template-columns: 1fr 1fr; align-items: center; border-bottom: 1px solid var(--line) }
+  .journal th, .journal td, .journal td:last-child { width: auto; border: 0 }
+  .journal td:first-of-type { grid-row: 2; grid-column: 1/-1; padding: 0 0 15px }
+  .scale { margin: 0 }
+  .journal-invite { padding: 20px }
+}

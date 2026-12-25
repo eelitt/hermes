@@ -1,10 +1,10 @@
-import type { Progress, Proposal, Run } from './runs'
+import type { Brief, Progress, Proposal, Run } from './runs'
 
 export const friendly = {
   queued: 'Waiting in line',
   planning: 'Planning',
-  researching: 'Looking up prices',
-  analyzing: 'Writing the brief',
+  researching: 'Gathering evidence',
+  analyzing: 'Analyzing and finalizing',
   awaiting_approval: 'Needs your OK',
   stopped: 'Paused',
   done: 'Finished',
@@ -60,8 +60,8 @@ export function activity(progress: Progress | null, run: Run): string {
   if (!progress) {
     if (run.stage === 'queued') return 'Waiting for an earlier run to finish.'
     if (run.stage === 'planning') return 'Working out what to look up.'
-    if (run.stage === 'researching') return 'Collecting prices and company details.'
-    if (run.stage === 'analyzing') return 'Putting the brief together.'
+    if (run.stage === 'researching') return 'Collecting research evidence.'
+    if (run.stage === 'analyzing') return 'Analyzing findings or processing proposed actions.'
     if (run.stage === 'awaiting_approval') return 'Waiting for you to approve or skip a save.'
     return ''
   }
@@ -74,13 +74,28 @@ export function activity(progress: Progress | null, run: Run): string {
   return nodes[progress.name ?? ''] ?? activity(null, run)
 }
 
-export function friendlyError(error: string | null, stage: Run['stage']) {
-  if (!error) return ''
-  if (stage === 'cancelled' || error === 'cancelled') return 'This run was cancelled.'
-  if (stage === 'stopped' || error.startsWith('Run stopped') || error.startsWith('Uncertain write')) {
-    return 'This run stopped. You can try again.'
-  }
-  return "This run couldn't finish."
+export function outcome(run: Run) {
+  const { stage, error, plan } = run
+  if (plan?.in_scope === false) return plan.refusal_reason || 'This request is outside the research scope.'
+  if (stage === 'cancelled') return 'This run was cancelled. Any completed saves and exports remain in place.'
+  if (stage !== 'failed' && stage !== 'stopped') return ''
+  if (error?.startsWith('Uncertain write')) return 'Hermes could not confirm whether a save finished. Resume this run to retry the same approved action.'
+  if (error?.startsWith('Missing XAI_API_KEY')) return 'The model or its API key is missing from the server configuration.'
+  if (/timeout/i.test(error ?? '')) return 'An operation timed out before research could finish.'
+  if (error?.startsWith('Invalid Plan:')) return 'The model could not produce a valid research plan.'
+  if (error?.startsWith('Invalid Draft')) return 'The model could not produce a valid research brief.'
+  if (/authentication|permissiondenied/i.test(error ?? '')) return 'The service rejected access. Check the configured credentials and permissions.'
+  if (/ratelimit/i.test(error ?? '')) return 'A service rate limit interrupted research. Try again later.'
+  if (/connectionerror/i.test(error ?? '')) return 'Hermes could not connect to a required service.'
+  if (/schema|structured output/i.test(error ?? '')) return 'The model response did not match the required format.'
+  if (stage === 'stopped') return 'Research paused before it finished. Resume from the saved step.'
+  return 'Research could not finish. No further explanation is available.'
+}
+
+export function statusText(run: Run) {
+  if (run.plan?.in_scope === false) return 'Outside research scope'
+  if (run.stage === 'queued') return 'Queued · Position ' + run.queue_position
+  return friendly[run.stage]
 }
 
 export function approvalTitle(action: Proposal) {
@@ -120,7 +135,7 @@ export function approvalFields(action: Proposal) {
   return rows
 }
 
-export function keyFacts(facts: { field: string; value: string }[]) {
+export function keyFacts(facts: Brief['facts']) {
   const preferred = ['price_usd', 'price', 'market_cap', 'change_24h_pct', 'trailing_pe', 'sector']
   const ranked = [...facts].sort((a, b) => {
     const ai = preferred.indexOf(a.field)
