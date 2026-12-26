@@ -1,6 +1,6 @@
 # Graph
 
-Owner: agents, state, routing, and approval. Last updated: 2026-12-23.
+Owner: agents, state, routing, and approval. Last updated: 2026-12-26.
 
 ## Nodes
 
@@ -33,7 +33,7 @@ flowchart TD
   actor -->|finished| endNode
 ```
 
-Implement edges in `hermes.graph.routing` as functions of state. When `error` is set, route to END. `HERMES_MAX_RESEARCH_ROUNDS` counts researcher entries, including the first (default two). Across all rounds allow `HERMES_MAX_TOOL_CALLS` dispatched reads (default eight) and separately at most eight researcher model turns. Planner and analyst retain their own schema retries. Writes use only the final approved list and consume neither research budget.
+Implement edges in `hermes.graph.routing` as functions of state. When `error` is set, route to END. `HERMES_MAX_RESEARCH_ROUNDS` counts researcher entries, including the first (default two). Across all rounds use the checkpointed `read_limit` from the standard or deep configuration (default eight or twelve reads, respectively) and separately at most eight researcher model turns. Planner and analyst retain their own schema retries. Writes use only the final approved list and consume neither research budget.
 
 Out-of-scope plans end after the planner. The planner fills `analysis.summary` with the refusal, leaves `briefs`, `candidates` and `actions` empty, and proposes no export.
 
@@ -50,6 +50,9 @@ class PlanStep(BaseModel):
     status: Literal["pending", "done", "skipped"] = "pending"
 
 class Plan(BaseModel):
+    topics: list[Topic] = []
+    verify_identity: bool = False
+    news_query: str | None = None
     steps: list[PlanStep]
     in_scope: bool
     save_requested: bool = False
@@ -96,6 +99,7 @@ class SnapshotFact(BaseModel):
     as_of: datetime | None = None
 
 class AssetBrief(BaseModel):
+    identity_checked: bool = False
     asset_type: Literal["crypto", "equity"]
     symbol: str
     name: str
@@ -106,6 +110,9 @@ class AssetBrief(BaseModel):
     flip_if: str
     already_watched: bool | None
     prior_thesis: str | None = None
+    prior_risks: list[str] = []
+    prior_criteria: str | None = None
+    prior_flip: str | None = None
     confidence: Literal["low", "medium", "high"]
     confidence_basis: str
     thesis: str | None
@@ -128,7 +135,33 @@ class ProposedAction(BaseModel):
     arguments: dict[str, Any]
     reason: str
 
+class Finding(BaseModel):
+    topic: Topic | Literal["bull", "bear", "event"]
+    asset: str | None = None
+    basis: Literal["reported", "interpretation", "speculation"] = "interpretation"
+    signal: str | None = None
+    event_date: str | None = None
+    event_end: str | None = None
+    timing: Literal["scheduled", "estimated"] | None = None
+    conflict: bool = False
+    warning: str | None = None
+    text: str
+    sources: list[str]
+    impact: str | None = None
+
+class Article(BaseModel):
+    title: str
+    url: str
+    publisher: str
+    category: str = "Unclassified"
+    published_at: str | None
+    retrieved_at: datetime
+    recent: bool
+
 class Analysis(BaseModel):
+    findings: list[Finding] = []
+    articles: list[Article] = []
+    limitations: list[str] | None = None
     summary: str
     briefs: list[AssetBrief]
     candidates: list[WatchCandidate]
@@ -150,6 +183,7 @@ Parent state channels:
 | Channel | Type | Reducer |
 | --- | --- | --- |
 | `goal` | `str` | overwrite |
+| `deep`, `read_limit` | optional boolean and integer | frozen on input, legacy runs use standard configuration |
 | `plan` | `Plan \| None` | overwrite |
 | `notes` | `list[ResearchNote]` | append |
 | `analysis` | `Analysis \| None` | overwrite |
@@ -168,6 +202,8 @@ Parent state channels:
 
 ### Planner
 
+Select research objectives in `topics` from context, catalyst, risk, monitor, valuation, comparison and news. Use empty topics and no news query for price-only work. For nonempty topics or a news query always include context, catalyst, risk, monitor and news. Require a public query when named assets cannot supply one. Use only public identifiers in the query. Reserve internal step IDs `background`, `recent-news`, `primary` and `events`. For uncertain listings set `verify_identity` and plan a public issuer or exchange lookup with `search_web`. A saved thesis review requests comparison, without save intent.
+
 Structured output: `Plan`. Use at most five steps with read-allowlisted tools. Set `in_scope` false only for a wholly unsupported goal. Keep supported work and list excluded requests in `exclusions` for mixed goals. Set `save_requested` only for explicit watchlist intent and `note_requested` only for an explicit separate note. Neither implies the other. On schema failure retry once with the validation error in a human message, then set `error` and end.
 
 Use unique step IDs, one watchlist step and one step per named asset. Set `asset` to the requested crypto ID or uppercase equity symbol; leave it null for general lookups. A named crypto step includes `crypto_quote` and `crypto_profile`; an equity step includes `equity_quote`, `equity_profile`, and `equity_snapshot`. For discovery, bind the selected search identifier before its first asset lookup. Never infer a missing identifier from prose in Python.
@@ -175,6 +211,8 @@ Use unique step IDs, one watchlist step and one step per named asset. Set `asset
 For a refusal Python clears both request flags, empties `steps`, and creates no actions.
 
 ### Researcher
+
+Reject mismatched returned crypto IDs and equity tickers during projection and record an identity conflict. Keep prior watchlist criteria and risks in checked brief data for update previews. After core reads and exact membership checks, try one background search per subject missing profile text, reserving room for news. Use the individual asset identifier for mixed requests. Deep runs also try primary-source and event queries after news within budget. This extra lookup cannot satisfy listing verification. Then dispatch the planned news query using `search_web(news=True)` within the same budget. Count and deduplicate this read like other searches. Retry outstanding news on retryable failure within existing limits. Preserve title and publication date with each web excerpt.
 
 Bind the read-only tools to the chat model. Python writes the notes. There is no second model call to transcribe tool payloads. Python does not invent a `coin_id` or a symbol to pass as a tool argument.
 
@@ -220,9 +258,17 @@ Code does not emit `kind="inference"`. Inferences stay in the summary and `confi
 
 ### Analyst
 
+Answer the original goal in the summary without workflow or save decisions. Request cited context per subject even for web-only evidence. Explain products, customers and revenue or network users and token utility. Tie catalysts and risks to observable milestones. Check context for each subject independently. Require a web citation or provider description for background. Fall back to an available profile for each omitted subject. When the analyst omits a description, use up to 300 characters of the provider profile. Supply cited findings independent of watch candidate fields. Flag uncertain identities in `identity_conflicts` by source ID and prevent affected proposals. Compare current evidence to prior saved assumptions when relevant.
+
+Reject workflow disclosures in the summary using the existing schema correction attempt. Associate findings by provider ID, unambiguous symbol or the sole subject. Request distinct conditional bull and bear arguments per subject with impact and signal. Omit unsupported cases and explain the gap. Require event timing, impact and ISO dates supported by a cited excerpt including the year. Sort by date and reject ranges ending before the research date. Treat tentative dates as estimates. Keep undated signals under monitor.
+
+Classify sources in Python using maintained host and editorial rules. Labels describe provenance. Prefer official and reporting sources, label commentary and leave unknown hosts unclassified. Flag conflicting evidence, commentary-only and single non-official publisher support. When listing verification is required, require a planned excerpt with issuer, ticker and listing reference together. Automatic background, news and deep lookups cannot independently authorize a watch.
+
+Check each finding against asset sources and HTTP(S) article URLs included in the analyst context. Require one source for each news item with provider publication time within 30 days before retrieval. Deduplicate by URL and normalized headline and sort newest first. Other usable sources may support background analysis. Retain raw gaps for diagnostics and generate separate readable limitations for coverage and identity issues. Missing topics trigger another round only when outstanding evidence and budgets allow. Reference checks do not prove the truth of generated prose.
+
 Phase 9 includes remaining reads, researcher turns and rounds in the human context. The draft's `missing_evidence` lists unresolved planned reads as `tool:asset` identifiers. The checker retains authority over routing and gaps. Only benchmark traces capture each draft's source IDs, missing read IDs and research choice alongside the verified outcome.
 
-Request the prose schema above. The human message contains the goal, gaps, quote, profile and snapshot facts, and the first eight search snippets in retrieval order. It excludes raw payloads and `attempt:` notes. Snippets and profiles can shape `summary` and `thesis` (`architecture.md`). Ask the model to label inferences and omit unknown numbers.
+Request the prose schema above. The human message contains the goal, gaps, quote, profile and snapshot facts, and at most eight search excerpts with source metadata, taking one result per search group before filling remaining slots by source category, with at most five news excerpts. It excludes raw payloads and `attempt:` notes. Snippets and profiles can shape `summary` and `thesis` (`architecture.md`). Ask the model to label inferences and omit unknown numbers.
 
 `what_it_is` is one sentence from the profile notes, at most 300 characters. `disposition` is `watch` only when `plan.save_requested` is true. Otherwise it is `pass`. `flip_if` is one sentence, at most 300 characters. `confidence_basis` is one sentence, at most 300 characters, naming which of the quote, profile, and snapshot notes were present and which were missing. A `watch` brief has a non-empty `thesis` and `entry_criteria` and 1..8 `risks`. A `pass` brief sets `thesis` and `entry_criteria` to null and `risks` to `[]`. Request note content only for `note_requested`. Never request an export body or path.
 
@@ -235,7 +281,7 @@ The checker then runs in this node. It does not call the model.
 - For a quote, profile, or snapshot source that has notes and no surviving brief, add a `pass` brief with `confidence` `low`, `flip_if` `Unknown.`, and `confidence_basis` naming which of those notes exist.
 - Match uppercase symbol and type, plus coin ID for crypto. Set `already_watched` true and copy `prior_thesis` only for a match. Confirmed absence is false; a different coin at that ticker is false with a conflict gap. An unchecked key is null with a gap. Never copy another coin's thesis.
 - With no profile description or summary note, set `what_it_is` to `unknown`.
-- The draft must explicitly supply `thesis`, `risks` and `entry_criteria` even for passes. Missing fields use the existing schema correction attempt. Demote to `pass` unless watchlist intent is present, a successful quote exists for this source (including crypto `coin_id` where applicable), and the candidate fields meet `watchlist_add` constraints. A profile or snapshot alone cannot replace a failed quote. Clear thesis, risks and entry criteria on demotion.
+- The draft must explicitly supply `thesis`, `risks` and `entry_criteria` even for passes. Missing fields use the existing schema correction attempt. Demote to `pass` unless watchlist intent is present, a positive finite price exists from the matching quote tool for this source (including crypto `coin_id` where applicable), and the candidate fields meet `watchlist_add` constraints. A profile or snapshot alone cannot replace a failed quote. Clear thesis, risks and entry criteria on demotion.
 - Force `needs_more_research` false unless a round, a read and a researcher turn remain and at least one planned key is unattempted or its latest attempt returned `rate_limited`, `timeout`, `upstream` or `not_found`. A later success closes that key's retry condition.
 - The checker does not verify or remove digits in `summary`, `thesis`, `risks`, `entry_criteria`, `flip_if`, `what_it_is`, or `confidence_basis`.
 - Rebuild `candidates` from the surviving `watch` briefs on `asset_type`, `symbol`, `name`, `thesis`, `risks`, `entry_criteria`, `flip_if`, and `confidence`. A `pass` adds no candidate.

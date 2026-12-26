@@ -9,7 +9,7 @@ export default defineConfig(({ mode }) => {
       host: '127.0.0.1',
       strictPort: true,
       proxy: {
-        '^/(?:runs|observability|evaluations)(?:/|$)': {
+        '^/(?:runs|watchlist|observability|evaluations)(?:/|$)': {
           target: `http://127.0.0.1:${env.HERMES_UI_PORT || 8765}`,
           changeOrigin: true,
           headers: token ? { Authorization: `Bearer ${token}` } : {},

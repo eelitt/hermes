@@ -1,7 +1,7 @@
 import json
 from datetime import UTC, datetime
 
-from hermes.graph.routing import ASSET_TOOLS, CRYPTO, Key
+from hermes.graph.routing import ASSET_TOOLS, CRYPTO, EQUITY, Key
 from hermes.graph.state import ResearchNote
 
 
@@ -44,6 +44,10 @@ def project(key: Key, args: dict, envelope: dict) -> list[ResearchNote]:
     step, tool, asset = key
     data = envelope.get("data") or {}
     code = "ok" if envelope.get("ok") else (envelope.get("error") or {}).get("code") or "upstream"
+    if code == "ok" and asset and tool in EQUITY and str(data.get("symbol")).upper() != asset:
+        code = "identity_conflict"
+    if code == "ok" and asset and tool in CRYPTO and data.get("coin_id") != asset:
+        code = "identity_conflict"
     marker = gap(key, code)
     marker.metadata = {
         "step_id": step,
@@ -92,7 +96,14 @@ def project(key: Key, args: dict, envelope: dict) -> list[ResearchNote]:
     elif tool == "watchlist_list":
         for row in data["items"]:
             source = f"watchlist:{row['asset_type']}:{row['symbol'].upper()}"
-            fact(source, f"thesis={row['thesis']}", coin_id=row.get("coin_id"))
+            fact(
+                source,
+                f"thesis={row['thesis']}",
+                coin_id=row.get("coin_id"),
+                risks=row.get("risks", []),
+                criteria=row.get("entry_criteria"),
+                flip=row.get("flip_if"),
+            )
         fact(
             "watchlist:list", "Watchlist coverage", keys=args.get("keys"), has_more=data["has_more"]
         )
@@ -105,7 +116,13 @@ def project(key: Key, args: dict, envelope: dict) -> list[ResearchNote]:
             )
     elif tool == "search_web":
         for row in data["results"]:
-            fact(row["url"], row["snippet"][:500])
+            fact(
+                row["url"],
+                row["snippet"][:500],
+                title=row.get("title"),
+                published_at=row.get("published_at"),
+                news=bool(args.get("news")),
+            )
     else:
         fact(tool, str(data.get("text", ""))[:1200])
     return notes

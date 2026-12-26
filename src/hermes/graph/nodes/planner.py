@@ -24,9 +24,21 @@ async def planner(state: State, model: Any, reads: list[str]) -> dict:
     def check(plan: Plan) -> None:
         if not plan.in_scope:
             return
+        if plan.topics or plan.news_query:
+            plan.topics = list(
+                dict.fromkeys(["context", *plan.topics, "catalyst", "risk", "monitor", "news"])
+            )
+            identifiers = " ".join(s.asset for s in plan.steps if s.asset)
+            plan.news_query = ((plan.news_query or "").strip() or identifiers)[:500] or None
+            if not plan.news_query:
+                raise PlanError("news_query", "Supply a public company or project search query")
+        if plan.verify_identity and not any("search_web" in s.tool_names for s in plan.steps):
+            raise PlanError("identity", "Include search_web to verify the listing")
         ids = {step.id for step in plan.steps}
-        if len(ids) != len(plan.steps) or "unplanned" in ids:
-            raise PlanError("step_ids", "Use unique step IDs other than unplanned")
+        if len(ids) != len(plan.steps) or ids.intersection(
+            {"unplanned", "recent-news", "background", "events", "primary"}
+        ):
+            raise PlanError("step_ids", "Use unique, non-reserved step IDs")
         if sum("watchlist_list" in step.tool_names for step in plan.steps) != 1:
             raise PlanError("watchlist_step", "Include one watchlist_list step")
         for step in plan.steps:

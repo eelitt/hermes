@@ -47,6 +47,11 @@ def research_complete(plan: Plan, notes: list[ResearchNote]) -> bool:
     return True
 
 
+def news_missing(plan: Plan, notes: list[ResearchNote]) -> bool:
+    key = ("recent-news", "search_web", None)
+    return bool(plan.news_query and attempts(notes).get(key, "not_found") in RETRYABLE)
+
+
 def can_retry(state: State, settings: Settings) -> bool:
     plan = state.get("plan")
     return bool(
@@ -54,7 +59,7 @@ def can_retry(state: State, settings: Settings) -> bool:
         and state["research_rounds"] < settings.max_research_rounds
         and state["reads_used"] < settings.max_tool_calls
         and state["research_turns_used"] < MAX_TURNS
-        and outstanding(plan, state["notes"])
+        and (outstanding(plan, state["notes"]) or news_missing(plan, state["notes"]))
     )
 
 

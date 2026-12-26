@@ -41,6 +41,7 @@ class Settings(BaseSettings):
     auto_approve: bool = False
     max_research_rounds: int = 2
     max_tool_calls: int = 8
+    deep_max_tool_calls: int = Field(default=12, ge=1, le=12)
     model_timeout_seconds: float = 60
     tool_timeout_seconds: float = 30
     langgraph_strict_msgpack: bool = Field(

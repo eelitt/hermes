@@ -1,6 +1,6 @@
 # Conventions
 
-Owner: day-to-day implementation rules. Last updated: 2026-12-23.
+Owner: day-to-day implementation rules. Last updated: 2026-12-26.
 
 For coding workflow follow [CLAUDE.md](../CLAUDE.md).
 
@@ -24,7 +24,7 @@ Ruff: line length 100, select `E`, `F`, `I`, `UP`, `B`. Pyright: `typeCheckingMo
 
 Before importing checkpoint code, set `LANGGRAPH_STRICT_MSGPACK=true` in the process environment, even without `.env`. Reject an explicit false setting. A value on `Settings` alone does not configure LangGraph.
 
-`HERMES_MAX_TOOL_CALLS` defaults to eight dispatched research reads across all rounds. Separately cap researcher model turns at eight per run (fixed, not a new setting). Neither limit includes actor writes. `HERMES_MAX_RESEARCH_ROUNDS` defaults to two. See [routing](graph.md#routing).
+`HERMES_MAX_TOOL_CALLS` defaults to eight dispatched research reads across all rounds. Deep runs use the independent `HERMES_DEEP_MAX_TOOL_CALLS` setting (1 to 12, default 12). Freeze the effective limit in graph state for resume. Separately cap researcher model turns at eight per run (fixed, not a new setting). Neither limit includes actor writes. `HERMES_MAX_RESEARCH_ROUNDS` defaults to two. See [routing](graph.md#routing).
 
 A run fails at startup when `XAI_API_KEY` or `HERMES_LLM_MODEL` is empty, and the message names the missing variable. Tests may load `Settings` with both empty. The market server still starts when `TAVILY_API_KEY` and `COINGECKO_API_KEY` are empty.
 
@@ -54,6 +54,8 @@ uv sync
 uv run ruff check
 uv run pyright
 uv run pytest
+node --test web/comparisons.test.mjs
+npm.cmd --prefix web run build
 ```
 
 Use `uv run ruff format` for formatting. Keep `uv run pytest -m live` separate from offline checks. See [test requirements](evaluation.md#unit-tests-that-must-exist).
@@ -74,7 +76,7 @@ Prefix the commands below with `uv run`, e.g. `uv run hermes run "Compare bitcoi
 
 | Command | Behavior |
 | --- | --- |
-| `hermes run GOAL [--thread ID] [--yes]` | New run. `--yes` enables auto-approve for that run only. Prints the thread id, trace path, provider, model, and estimate against actual tokens. When the plan is out of scope, also print the refusal reason |
+| `hermes run GOAL [--thread ID] [--yes] [--deep]` | New run. `--deep` selects deeper sourcing. `--yes` enables auto-approve for that run only. Prints the thread id, trace path, provider, model, and estimate against actual tokens. When the plan is out of scope, also print the refusal reason |
 | `hermes resume THREAD_ID [--yes]` | Continue a pending decision or stopped thread. Bind a decision to the displayed action ID. Replay unresolved approved writes without prompting. Prints the same diagnosis fields as `run` |
 | `hermes watchlist` | Print domain rows. Read-only |
 | `hermes trace THREAD_ID` | Read-only diagnosis from the trace file: status, error, provider, model, estimate against actual tokens, per-node tokens and schema errors, failed tools, and checker edits. Does not open a checkpoint and does not call a tool. Works while `serve.lock` is held |

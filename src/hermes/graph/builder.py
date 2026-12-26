@@ -19,6 +19,8 @@ if TYPE_CHECKING:
 class RunInput(TypedDict):
     goal: str
     auto_approve: NotRequired[bool]
+    deep: NotRequired[bool]
+    read_limit: NotRequired[int]
 
 
 def build_graph(
@@ -47,14 +49,18 @@ def build_graph(
         with node("planner"):
             return await planner.planner(state, chat(), list(reads))
 
+    def budget(state: State) -> Settings:
+        limit = state.get("read_limit", limits.max_tool_calls)
+        return limits.model_copy(update={"max_tool_calls": limit})
+
     async def research(state: State) -> dict:
         with node("researcher", research_round=state["research_rounds"] + 1):
-            return await researcher.researcher(state, chat(), reads, limits)
+            return await researcher.researcher(state, chat(), reads, budget(state))
 
     async def analyze(state: State, config: RunnableConfig) -> dict:
         with node("analyst", research_round=state["research_rounds"]):
             return await analyst.analyst(
-                state, chat(), limits, config.get("configurable", {})["thread_id"]
+                state, chat(), budget(state), config.get("configurable", {})["thread_id"]
             )
 
     async def act(state: State, config: RunnableConfig) -> dict:

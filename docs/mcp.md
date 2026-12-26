@@ -1,6 +1,6 @@
 # MCP tools
 
-Owner: server process model and tool contracts. Last updated: 2026-12-19.
+Owner: server process model and tool contracts. Last updated: 2026-12-26.
 
 ## Process model
 
@@ -83,14 +83,14 @@ Module `hermes.servers.market`. Read-only. A tool on this server that opens `her
 
 ### `search_web`
 
-`search_web(query: str, max_results: int = 5) -> data`
+`search_web(query: str, max_results: int = 5, news: bool = False) -> data`
 
 | Field | Type |
 | --- | --- |
 | `provider` | `"tavily"` or `"ddgs"` |
-| `results` | list of `{title, url, snippet}` |
+| `results` | list of `{title, url, snippet}` with optional `published_at` (UTC ISO timestamp) |
 
-`max_results` is clamped to 1..8. Use Tavily when `TAVILY_API_KEY` is present, otherwise `ddgs`. `search_web` does not fetch arbitrary URLs.
+`news=true` selects the provider’s news search for the past month. Preserve a parseable publication timestamp from the provider. Never use retrieval time as publication time. `max_results` is clamped to 1..8. Use Tavily when `TAVILY_API_KEY` is present, otherwise `ddgs`. `search_web` does not fetch arbitrary URLs.
 
 ### Crypto tools
 
@@ -183,7 +183,7 @@ from fastmcp import FastMCP
 mcp = FastMCP("HermesMarket")
 
 @mcp.tool
-def search_web(query: str, max_results: int = 5) -> dict:
+def search_web(query: str, max_results: int = 5, news: bool = False) -> dict:
     ...
 
 def main() -> None:

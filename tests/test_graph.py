@@ -1,4 +1,5 @@
 import json
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import httpx
@@ -159,7 +160,7 @@ async def test_mixed_goal_in_process_servers(settings: Settings, tmp_path: Path)
     assert len(model.calls) == 3 and result["research_turns_used"] == 1
     assert "PROFILE_SENTINEL" in str(model.calls[-1]) and "attempt:" not in str(model.calls[-1])
     report = render_export("Test", GOAL, analysis, [])
-    assert "Already watched: no" in report and "price_usd: 51 (coingecko:bitcoin)" in report
+    assert "Already watched: no" not in report and "price_usd: 51 (coingecko:bitcoin)" in report
 
 
 async def test_retry_keys_previous_receipts_and_timestamps(settings: Settings) -> None:
@@ -242,7 +243,8 @@ async def test_read_budget_exact_lookup_and_disallowed_calls(settings: Settings)
     assert any("disallowed" in g for g in analysis.gaps)
     assert not analysis.candidates and len(analysis.actions) == 1
     assert analysis.briefs[1].name == "Nvidia"
-    assert "Disposition: pass" in state["actions"][0].arguments["body_markdown"]
+    report = state["actions"][0].arguments["body_markdown"]
+    assert "Disposition: pass" not in report and "No changes proposed." in report
 
 
 async def test_batch_limit_unknown_membership_and_failed_quote(settings: Settings) -> None:
@@ -388,7 +390,7 @@ async def test_ambiguous_step_and_receipt_limits(settings: Settings) -> None:
 
 
 async def test_missing_watch_risks_requires_schema_correction(settings: Settings) -> None:
-    reads = Reads(crypto_quote=[COIN], crypto_profile=[COIN])
+    reads = Reads(crypto_quote=[COIN | {"price_usd": 42}], crypto_profile=[COIN])
     incomplete = {k: v for k, v in PROSE.items() if k != "risks"}
     model = FakeChatModel(
         [plan(BTC, save_requested=True), batch(QUOTE, PROFILE), draft(incomplete), draft(PROSE)]
@@ -407,12 +409,343 @@ async def test_returned_identity_and_invalid_writes(settings: Settings) -> None:
                 ("crypto_quote", {"coin_id": "ethereum"}),
                 ("crypto_profile", {"coin_id": "ethereum"}),
             ),
+            batch(),
             draft(PROSE | {"risks": []}, note=NOTE | {"tags": ["x"] * 9}),
         ]
     )
     state = await reads.run(settings, model)
     assert ("eth", "crypto_quote", "ethereum") in attempts(state["notes"])
     analysis = state["analysis"]
-    assert analysis.briefs[0].symbol == "BTC" and analysis.briefs[0].disposition == "pass"
+    assert not analysis.briefs and any("ticker" in issue for issue in analysis.limitations)
     assert not analysis.candidates and len(analysis.actions) == 1
     assert any("invalid" in gap for gap in analysis.gaps)
+
+
+async def test_uncertain_spcx_research_without_save(settings: Settings) -> None:
+    symbol = {"symbol": "SPCX"}
+    source = "yahoo:SPCX"
+    url = "https://example.org/filing"
+    now = datetime.now(UTC)
+    reads = Reads(
+        equity_quote=[symbol | {"price": 155.15}],
+        equity_profile=[symbol | {"summary": "Space exploration and satellite networks"}],
+        equity_snapshot=[symbol | {"short_name": "Space Exploration Technologies"}],
+        search_web=[
+            {"results": [{"title": "Issuer listing", "url": url, "snippet": "SPCX Class A"}]},
+            {
+                "results": [
+                    {
+                        "title": "Satellite launch",
+                        "url": url + "/new",
+                        "snippet": "New capacity",
+                        "published_at": (now - timedelta(days=2)).isoformat(),
+                    }
+                ]
+            },
+        ],
+    )
+
+    def item(topic, ref, text):
+        return {"topic": topic, "text": text, "sources": [ref]}
+
+    model = FakeChatModel(
+        [
+            plan(
+                STOCK | {"asset": "SPCX"},
+                {"id": "issuer", "objective": "Check ticker", "tool_names": ["search_web"]},
+                topics=["risk", "catalyst"],
+                verify_identity=True,
+                news_query="SpaceX",
+            ),
+            batch(
+                ("search_web", {"query": "SpaceX listing"}), *[(name, symbol) for name in EQUITY]
+            ),
+            reply(
+                summary="SpaceX has a public listing.",
+                briefs=[PROSE | {"source": source}],
+                findings=[
+                    item("catalyst", url + "/new", "Capacity growth"),
+                    item("risk", source, "Launch delays"),
+                    item("news", url, "Undated"),
+                    item("news", url + "/new", "Launch"),
+                    item("risk", "invented", "Unsupported"),
+                ],
+            ),
+        ]
+    )
+    graph = build_graph(
+        [reads.tool(n) for n in READ_TOOLS | WRITE_TOOLS], model=model, settings=settings
+    )
+    state = await graph.ainvoke(
+        {"goal": "Research SpaceX, maybe SPCX, summarize catalysts and risks"}, CONFIG
+    )
+    a = state["analysis"]
+    assert a.briefs[0].disposition == "pass" and not a.candidates
+    assert {f.text for f in a.findings} == {
+        "Capacity growth",
+        "Launch delays",
+        "Launch",
+        PROSE["what_it_is"],
+    }
+    assert a.articles[0].recent and a.articles[0].title == "Satellite launch"
+    assert reads.calls[-1] == ("search_web", {"query": "SpaceX", "news": True})
+    body = render_export("Report", "SpaceX", a, [])
+    assert "Launch delays" in body and "tool=" not in body and "Unsupported" not in body
+
+
+async def test_news_failure_and_identity_conflict(settings: Settings) -> None:
+    settings.max_research_rounds = 1
+    reads = Reads(crypto_quote=[COIN], crypto_profile=[COIN], search_web=[FAILED, FAILED])
+    model = FakeChatModel(
+        [
+            plan(BTC, topics=["risk"], save_requested=True),
+            batch(QUOTE, PROFILE),
+            draft(PROSE, identity_conflicts=["coingecko:bitcoin"]),
+        ]
+    )
+    a = (await reads.run(settings, model))["analysis"]
+    assert not a.candidates
+    assert any("30 days" in text for text in a.limitations)
+    assert any("ticker" in text for text in a.limitations)
+    assert any("risks" in text for text in a.limitations)
+
+
+async def test_wrong_equity_symbol_is_not_substituted(settings: Settings) -> None:
+    wrong = {"symbol": "WRONG", "short_name": "Unrelated", "price": 23}
+    reads = Reads(**{name: [wrong] for name in EQUITY})
+    model = FakeChatModel(
+        [
+            plan(STOCK, save_requested=True),
+            batch(*[(name, {"symbol": "NVDA"}) for name in EQUITY]),
+            batch(),  # The researcher sees the mismatched symbols and stops.
+            draft(PROSE | {"source": "yahoo:WRONG"}),
+        ]
+    )
+    a = (await reads.run(settings, model))["analysis"]
+    assert not a.candidates and not a.briefs
+    assert any("ticker" in text for text in a.limitations)
+    assert all(name != "search_web" for name, _ in reads.calls)
+
+
+async def test_price_only_and_news_retry(settings: Settings) -> None:
+    reads = Reads(crypto_quote=[COIN | {"price_usd": 43}], crypto_profile=[COIN])
+    await reads.run(
+        settings, FakeChatModel([plan(BTC, topics=[]), batch(QUOTE, PROFILE), draft(PROSE)])
+    )
+    assert all(name != "search_web" for name, _ in reads.calls)
+    reads = Reads(
+        crypto_quote=[COIN | {"price_usd": 43}],
+        crypto_profile=[COIN],
+        search_web=[FAILED, FAILED, {"results": []}],
+    )
+    model = FakeChatModel(
+        [plan(BTC, topics=["news"]), batch(QUOTE, PROFILE), draft(PROSE), draft(PROSE)]
+    )
+    state = await reads.run(settings, model)
+    assert state["research_rounds"] == 2
+    assert [name for name, _ in reads.calls].count("search_web") == 3
+    assert not state["analysis"].candidates
+
+
+async def test_web_only_background_without_snapshot(settings: Settings) -> None:
+    url = "https://example.org/about"
+    text = "Orbit sells satellite connectivity to airlines."
+    reads = Reads(search_web=[{"results": [{"url": url, "snippet": text}]}, {"results": []}])
+    model = FakeChatModel(
+        [
+            plan(topics=["risk", "catalyst"], news_query="Orbit"),
+            draft(findings=[{"topic": "context", "text": text, "sources": [url]}]),
+        ]
+    )
+    state = await reads.run(settings, model)
+    analysis = state["analysis"]
+    assert not analysis.briefs and not analysis.candidates
+    assert "context" in state["plan"].topics and "monitor" in state["plan"].topics
+    assert analysis.findings[0].text == text and analysis.articles[0].url == url
+    assert text in render_export("Report", "Orbit", analysis, [])
+    assert "company products" in reads.calls[1][1]["query"]
+
+
+async def test_crypto_background_from_profile_without_draft_brief(settings: Settings) -> None:
+    text = "Example network lets users pay fees with its native coin."
+    reads = Reads(
+        crypto_quote=[COIN],
+        crypto_profile=[COIN | {"description": text}],
+        search_web=[{"results": []}],
+    )
+    model = FakeChatModel([plan(BTC, topics=["risk"]), batch(QUOTE, PROFILE), draft()])
+    state = await reads.run(settings, model)
+    context = state["analysis"].findings[0]
+    assert context.topic == "context" and context.text == text
+    assert context.sources == ["coingecko:bitcoin"]
+    assert render_export("Report", "Crypto", state["analysis"], []).count(text) == 1
+    assert [name for name, _ in reads.calls].count("search_web") == 1
+
+
+@pytest.mark.parametrize("price", [None, 0, -1])
+async def test_invalid_price_cannot_authorize_watch(settings: Settings, price: int | None) -> None:
+    reads = Reads(crypto_quote=[COIN | {"price_usd": price}], crypto_profile=[COIN])
+    model = FakeChatModel([plan(BTC, save_requested=True), batch(QUOTE, PROFILE), draft(PROSE)])
+    assert not (await reads.run(settings, model))["analysis"].candidates
+
+
+async def test_individual_profiles_and_news_reservation(settings: Settings) -> None:
+    stock = {"symbol": "NVDA"}
+    url = "https://nvidia.com/about"
+    for budget in (7, 8):
+        settings.max_tool_calls = budget
+        reads = Reads(
+            crypto_quote=[COIN],
+            crypto_profile=[COIN | {"description": "A payment network."}],
+            equity_quote=[stock | {"price": 4}],
+            equity_profile=[stock],
+            equity_snapshot=[stock | {"short_name": "Nvidia"}],
+            search_web=[{"results": [{"url": url, "snippet": "Chip maker"}]}, {"results": []}],
+        )
+        model = FakeChatModel(
+            [
+                plan(BTC, STOCK, topics=["risk"]),
+                batch(QUOTE, PROFILE, *[(tool, stock) for tool in EQUITY]),
+                draft(
+                    findings=[
+                        {
+                            "asset": "yahoo:NVDA",
+                            "topic": "context",
+                            "text": "Chip maker",
+                            "sources": [url],
+                        }
+                    ]
+                ),
+            ]
+        )
+        state = await reads.run(settings, model)
+        assert state["reads_used"] == budget and reads.calls[-1][1]["news"] is True
+        if budget == 8:
+            assert reads.calls[-2][1]["query"].startswith("NVDA company")
+        assert {f.asset for f in state["analysis"].findings if f.topic == "context"} == {
+            "coingecko:bitcoin",
+            "yahoo:NVDA",
+        }
+
+
+@pytest.mark.parametrize(
+    "snippet,eligible",
+    [
+        ("Unrelated NASDAQ stock", False),
+        ("Nvidia Corp NASDAQ: NVDA", True),
+        ("Nvidia Corp not listed as NVDA", False),
+    ],
+)
+async def test_listing_matches_issuer_and_ticker(
+    settings: Settings, snippet: str, eligible: bool
+) -> None:
+    stock = {"symbol": "NVDA"}
+    reads = Reads(
+        equity_quote=[stock | {"price": 2}],
+        equity_profile=[stock],
+        equity_snapshot=[stock | {"short_name": "Nvidia Corp"}],
+        search_web=[{"results": [{"url": "https://example.org/listing", "snippet": snippet}]}],
+    )
+    model = FakeChatModel(
+        [
+            plan(
+                STOCK,
+                {"id": "issuer", "objective": "listing", "tool_names": ["search_web"]},
+                verify_identity=True,
+                save_requested=True,
+            ),
+            batch(("search_web", {"query": "Nvidia listing"}), *[(t, stock) for t in EQUITY]),
+            draft(PROSE | {"source": "yahoo:NVDA"}),
+        ]
+    )
+    a = (await reads.run(settings, model))["analysis"]
+    assert bool(a.candidates) is eligible
+    assert a.briefs[0].identity_checked is eligible
+
+
+async def test_deep_cases_dates_sources_and_summary_correction(settings: Settings) -> None:
+    url = "https://www.sec.gov/example"
+    opinion = "https://seekingalpha.com/a"
+    reads = Reads(
+        crypto_quote=[COIN | {"price_usd": 4}],
+        crypto_profile=[COIN | {"description": "Network"}],
+        search_web=[
+            {"results": [{"url": opinion, "snippet": "Fees may fall."}]},
+            {"results": [{"url": url, "snippet": "Scheduled for 2099-12-01."}]},
+            {
+                "results": [
+                    {"url": "https://reuters.com/story", "snippet": "Expected March 2, 2099."}
+                ]
+            },
+        ],
+    )
+    base = {"impact": "Could reduce fees", "text": "Upgrade", "sources": [url]}
+    event = base | {"topic": "event", "timing": "scheduled"}
+    model = FakeChatModel(
+        [
+            plan(BTC, topics=["risk"]),
+            batch(QUOTE, PROFILE),
+            reply(summary="Passed as no explicit watchlist intent", briefs=[]),
+            draft(
+                findings=[
+                    base | {"topic": "bull", "signal": "Usage grows"},
+                    base
+                    | {
+                        "topic": "bear",
+                        "text": "Revenue falls",
+                        "signal": "Lower fees",
+                        "sources": [opinion],
+                    },
+                    base | {"topic": "risk", "conflict": True},
+                    event | {"event_date": "2099-12-01"},
+                    event | {"event_date": "2099-03-02", "sources": ["https://reuters.com/story"]},
+                    event | {"event_date": "2099-04-04"},
+                    event | {"event_date": "2000-01-01"},
+                    event | {"event_date": "2099-12-01", "sources": ["https://invented.invalid"]},
+                ]
+            ),
+        ]
+    )
+    graph = build_graph(
+        [reads.tool(n) for n in READ_TOOLS | WRITE_TOOLS], model=model, settings=settings
+    )
+    result = await graph.ainvoke(
+        {"goal": "Research Bitcoin", "deep": True, "read_limit": 12}, CONFIG
+    )
+    a = result["analysis"]
+    assert a.summary == "Inference: 123"
+    assert [f.timing for f in a.findings if f.topic == "event"] == ["estimated", "scheduled"]
+    assert {ar.category for ar in a.articles} == {"Official", "Reporting", "Commentary"}
+    assert {f.warning for f in a.findings} >= {"Commentary only", "Sources disagree"}
+    body = render_export("Report", "BTC", a, [])
+    for expected in [
+        "Bull case",
+        "Bear case",
+        "Upcoming events",
+        "2099-03-02 (estimated)",
+        "Official",
+        "Usage grows",
+    ]:
+        assert expected in body
+    assert "2099-04-04" not in body and "invented.invalid" not in body
+
+
+@pytest.mark.parametrize("limit", [8, 12])
+async def test_reserve_news_under_repeated_search_pressure(settings: Settings, limit: int) -> None:
+    reads = Reads(search_web=[{"results": []} for _ in range(15)])
+    search = {"id": "issuer", "objective": "Research listing", "tool_names": ["search_web"]}
+    model = FakeChatModel(
+        [
+            plan(search, topics=["context"], news_query="Orbit"),
+            batch(*[("search_web", {"query": f"Orbit {i}"}) for i in range(15)]),
+            draft(),
+        ]
+    )
+    graph = build_graph(
+        [reads.tool(n) for n in READ_TOOLS | WRITE_TOOLS], model=model, settings=settings
+    )
+    result = await graph.ainvoke(
+        {"goal": "Research Orbit", "deep": limit == 12, "read_limit": limit}, CONFIG
+    )
+    assert result["reads_used"] == len(reads.calls) == limit
+    assert reads.calls[-1] == ("search_web", {"query": "Orbit", "news": True})

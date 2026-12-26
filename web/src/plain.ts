@@ -5,7 +5,7 @@ export const friendly = {
   planning: 'Planning',
   researching: 'Gathering evidence',
   analyzing: 'Analyzing and finalizing',
-  awaiting_approval: 'Needs your OK',
+  awaiting_approval: 'Awaiting your review',
   stopped: 'Paused',
   done: 'Finished',
   failed: "Couldn't finish",
@@ -122,7 +122,8 @@ export function approvalFields(action: Proposal) {
     ['symbol', 'Ticker'],
     ['asset_type', 'Type'],
     ['thesis', 'Why watch'],
-    ['entry_criteria', 'When to buy'],
+    ['coin_id', 'CoinGecko ID'],
+    ['entry_criteria', 'Entry criteria'],
     ['flip_if', 'What would change this'],
     ['confidence', 'Confidence'],
     ['title', 'Title'],
@@ -131,6 +132,7 @@ export function approvalFields(action: Proposal) {
     const value = args[key]
     if (typeof value === 'string' && value) rows.push([label, value])
   }
+  if (Array.isArray(args.tags)) rows.push(['Tags', args.tags.map(String).join(', ')])
   if (Array.isArray(args.risks) && args.risks.length) rows.push(['Risks', args.risks.map(String).join('\n')])
   return rows
 }

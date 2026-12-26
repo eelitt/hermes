@@ -1,12 +1,14 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { argumentsFor, changes, type Comparison } from './comparisons'
 import { Horizon } from './Horizon'
 import { factLabel, keyFacts } from './plain'
-import { path, request, type Brief, type Run } from './runs'
+import { path, request, type Article, type Finding, type Brief, type Run } from './runs'
 import './journal.css'
 
 type Fact = Brief['facts'][number]
-type Props = { run: Run; analysis: NonNullable<Run['analysis']> }
+type HistoryProps = { run: Run; pairs: Comparison[]; selectBaseline: (source: string, id: string) => void }
+type Props = HistoryProps & { analysis: NonNullable<Run['analysis']> }
 
 // Decode quoted JSON strings only. Keep the exact decimal representation of numbers.
 function scalar(value: string): string {
@@ -27,6 +29,15 @@ function unit(asset: Brief, field: string) {
 
 export function observation(asset: Brief, fact: Fact, exact = false) {
   const suffix = unit(asset, fact.field)
+  const number = Number(fact.value)
+  if (!exact && Number.isFinite(number) && fact.value.trim()) {
+    if (['revenue_growth', 'profit_margin'].includes(fact.field))
+      return (number * 100).toLocaleString('en-US', { maximumFractionDigits: 2 }) + '%'
+    if (['trailing_pe', 'forward_pe'].includes(fact.field))
+      return number.toLocaleString('en-US', { maximumFractionDigits: 2 }) + '×'
+    if (['market_cap', 'volume_24h', 'average_volume'].includes(fact.field))
+      return [number.toLocaleString('en-US', { notation: 'compact', maximumFractionDigits: 2 }), suffix].filter(Boolean).join(' ')
+  }
   const value = !exact && /^-?\d+(\.\d+)?$/.test(fact.value)
     ? fact.value.replace(/^-?\d+/, digits => digits.replace(/\B(?=(\d{3})+(?!\d))/g, ','))
     : scalar(fact.value)
@@ -86,27 +97,121 @@ function Market({ assets }: { assets: Brief[] }) {
 function Observations({ asset, facts, exact }: { asset: Brief; facts: Fact[]; exact?: boolean }) {
   if (!facts.length) return <p>No observations recorded for {asset.source}.</p>
   return <dl>{facts.map(fact => <div key={fact.field}>
-    <dt>{factLabel(fact.field)}{source(fact)}</dt>
+    <dt>{factLabel(fact.field)}{source(fact)}
+      {definitions[fact.field] && <details><summary>About this metric</summary>{definitions[fact.field]}</details>}
+    </dt>
     <dd>{observation(asset, fact, exact)}</dd>
   </div>)}</dl>
 }
 
-function Chapter({ asset }: { asset: Brief }) {
+const definitions: Record<string, string> = {
+  market_cap: 'Market value of the outstanding shares or circulating coins. It does not measure available cash.',
+  trailing_pe: 'Price divided by earnings per share over the past year. Small earnings can make this ratio very high.',
+  forward_pe: 'Price relative to expected earnings per share. Estimates can change.',
+  revenue_growth: 'Change in revenue relative to the provider’s comparison period.',
+  profit_margin: 'The share of revenue left as profit after expenses.',
+  change_24h_pct: 'Percentage price change over the preceding 24 hours.',
+}
+
+export function limitations(analysis: Props['analysis']) {
+  return analysis.limitations ?? (analysis.gaps.length
+    ? ['Some evidence was unavailable in this older report. Research again to check current coverage.'] : [])
+}
+
+function Citation({ article }: { article: Article }) {
+  const title = /^https?:\/\//i.test(article.url)
+    ? <a href={article.url} target="_blank" rel="noopener noreferrer">{article.title} ↗</a>
+    : article.title
+  return <div className="citation">{title}
+    <small><b>{article.category ?? 'Unclassified'}</b> / {article.publisher} · {article.published_at?.slice(0,10) ?? 'Publication date unknown'}</small>
+  </div>
+}
+
+const topics = {
+  context: 'At a glance', valuation: 'Valuation', comparison: 'Comparisons',
+  bull: 'Bull case', bear: 'Bear case', catalyst: 'Potential catalysts', risk: 'Key risks',
+  event: 'Upcoming events', news: 'Recent developments', monitor: 'What to monitor',
+}
+
+export function Changes({ run, pairs, selectBaseline, preview = false }: HistoryProps & { preview?: boolean }) {
+  if (!pairs.length) return null
+  return <div className="changes">
+    {preview && <h3>What changed</h3>}
+    {pairs.map(pair => {
+      const { current, asset, options, report } = pair
+      const metrics = changes(pair)
+      const sides = [report, run].map((r,i) => argumentsFor(r, i ? current : asset))
+      return <div key={current.source}>
+        <label>{current.symbol} compared with
+          <select aria-label={'Earlier report for ' + current.symbol} value={report.id}
+            onChange={e => selectBaseline(current.source, e.target.value)}>
+            {options.map(o => <option key={o.report.id} value={o.report.id}>
+              {o.report.finished_at!.slice(0,16).replace('T',' ')} UTC / {o.report.goal.slice(0,55)}
+            </option>)}
+          </select>
+        </label>
+        {!metrics.length && <p>No comparable dated observations.</p>}
+        {metrics.slice(0, preview ? 3 : undefined).map(({ before, after, label }) =>
+          <div className="change-row" key={after.field}>
+            <strong>{factLabel(after.field)}</strong><b>{label}</b>
+            <small>{observation(asset,before)} ({before.as_of!.slice(0,10)})</small>
+            <small>{observation(current,after)} ({after.as_of!.slice(0,10)})</small>
+          </div>)}
+        {!preview && sides.some(rows => rows.length) && <div className="arguments">
+          {sides.map((rows,i) => <div key={i}><h3>{i ? 'Current' : 'Previous'}</h3>
+            {!rows.length && <p>No recorded arguments.</p>}
+            {rows.map((f,j) => <p key={j}><b>{topics[f.topic]}</b> {f.text}</p>)}
+          </div>)}
+        </div>}
+      </div>
+    })}
+  </div>
+}
+
+export function Findings({ analysis, topic, preview = false }: Pick<Props, 'analysis'> & {topic: Finding['topic']; preview?: boolean}) {
+  const rows = analysis.findings?.filter(f => f.topic === topic) ?? []
+  if (!rows.length) return null
+  return <div className={'findings ' + topic}>
+    {preview && <h3>{topic === 'event' ? 'Next event' : topics[topic]}</h3>}
+    {rows.slice(0, preview && topic !== 'context' ? topic === 'event' ? 1 : 2 : undefined).map((item, i) => <article key={i}>
+      {topic === 'news' && item.sources.map(ref => {
+        const article = analysis.articles?.find(a => a.url === ref)
+        return article && <Citation key={ref} article={article}/>
+      })}
+      {topic === 'event' && <strong>{item.event_date}{item.event_end && ' to ' + item.event_end} / {item.timing}</strong>}
+      {analysis.briefs.length > 1 && item.asset && <small>{analysis.briefs.find(b => b.source === item.asset)?.symbol ?? item.asset}</small>}
+      {item.basis && topic !== 'context' && topic !== 'event' && <small className="basis">{item.basis}</small>}
+      <p>{item.text}</p>
+      {item.signal && <p><b>Watch for</b> {item.signal}</p>}
+      {item.warning && <small className="warning">{item.warning}</small>}
+      {item.impact && (!preview || topic === 'event') && <p><b>Why it matters</b> {item.impact}</p>}
+      {topic !== 'news' && item.sources.map(ref => {
+        const article = analysis.articles?.find(a => a.url === ref)
+        return article ? <Citation key={ref} article={article}/> :
+          <a className="citation" key={ref} target="_blank" rel="noopener noreferrer"
+            href={ref.startsWith('yahoo:') ? 'https://finance.yahoo.com/quote/' + encodeURIComponent(ref.slice(6)) :
+              'https://www.coingecko.com/en/coins/' + encodeURIComponent(ref.slice(10))}>
+            Market data / {ref.replace('yahoo:', 'Yahoo Finance · ').replace('coingecko:', 'CoinGecko · ')} ↗
+          </a>
+      })}
+    </article>)}
+  </div>
+}
+
+export function showProfile(analysis: Props['analysis'], asset: Brief) {
+  return asset.what_it_is && asset.what_it_is !== 'unknown' && !analysis.findings?.some(f =>
+    f.topic === 'context' && (f.asset === asset.source || (!f.asset && (analysis.briefs.length === 1 || f.sources.includes(asset.source)))))
+}
+
+function Chapter({ asset, analysis }: { asset: Brief; analysis: Props['analysis'] }) {
   return <>
-    <div className="journal-label">{asset.asset_type} · {asset.source}</div>
-    <p>On watchlist at time of research · {asset.already_watched == null ? 'Unknown' : asset.already_watched ? 'Yes' : 'No'}</p>
-    {asset.prior_thesis && <p><b>Previous watchlist thesis</b> {asset.prior_thesis}</p>}
-    <h3>Recorded observations</h3>
-    <Observations asset={asset} facts={keyFacts(asset.facts)}/>
-    <div className="interpretation">
-      <div className="journal-label">Analyst interpretation</div>
-      {asset.what_it_is && asset.what_it_is !== 'unknown' && <p>{asset.what_it_is}</p>}
-      {asset.thesis && <><h3>Thesis</h3><p>{asset.thesis}</p></>}
-      {!!asset.risks.length && <><h3>Risks</h3><ul>{asset.risks.map((risk, i) => <li key={i}>{risk}</li>)}</ul></>}
-      {asset.entry_criteria && <><h3>Entry criteria</h3><p>{asset.entry_criteria}</p></>}
-      <h3>What would change the assessment</h3><p>{asset.flip_if}</p>
-      <h3>Confidence · {asset.confidence}</h3><p>{asset.confidence_basis}</p>
-    </div>
+    {showProfile(analysis, asset) && <p>{asset.what_it_is}</p>}
+    {asset.prior_thesis && <p><b>Previously saved thesis</b> {asset.prior_thesis}</p>}
+    {asset.thesis && <p><b>Proposed thesis</b> {asset.thesis}</p>}
+    {!!asset.risks.length && <><h3>Watchlist risks</h3><ul>{asset.risks.map((risk, i) => <li key={i}>{risk}</li>)}</ul></>}
+    {asset.entry_criteria && <p><b>Entry criteria</b> {asset.entry_criteria}</p>}
+    {asset.disposition === 'watch' && <p><b>What would change the thesis</b> {asset.flip_if}</p>}
+    <small>Assessment confidence · {asset.confidence}</small>
   </>
 }
 
@@ -120,27 +225,40 @@ function Outcomes({ run }: { run: Run }) {
   </div>)}</dl>
 }
 
-function Reader({ run, analysis, close }: Props & { close: () => void }) {
+function Reader({ run, analysis, pairs, selectBaseline, close }: Props & { close: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [active, setActive] = useState(-1)
   const [error, setError] = useState(false)
-  const { briefs, gaps } = analysis
+  const { briefs } = analysis
+  const gaps = limitations(analysis)
+  const sections = (Object.keys(topics) as Finding['topic'][]).filter(topic =>
+    analysis.findings?.some(f => f.topic === topic)
+  ).map(topic => ({ topic, title: topics[topic], body: <Findings analysis={analysis} topic={topic}/> }))
   const count = briefs.reduce((n, asset) => n + asset.facts.length, 0)
   const chapters = [
     { title: 'Executive summary', body: <>
       <div className="journal-label">Analyst interpretation</div>
       <p className="journal-lead">{analysis.summary}</p>
+      {run.started_at && <small>Research as of {run.started_at.slice(0,10)}. Event dates reflect what was known then.</small>}
       <small>Model-generated analysis. Numerical claims in the commentary are not independently checked.</small>
     </> },
-    { title: 'Market overview', body: count ? <Market assets={briefs}/> : <p>No market observations recorded.</p> },
-    ...briefs.map(asset => ({ title: asset.name + ' · ' + asset.symbol, body: <Chapter asset={asset}/> })),
-    { title: 'Research limitations', body: gaps.length
-      ? <ul>{gaps.map((gap, i) => <li key={i}>{gap}</li>)}</ul> : <p>No gaps were recorded.</p> },
-    { title: 'Actions taken', body: <Outcomes run={run}/> },
-    { title: 'Evidence and sources', body: briefs.length ? briefs.map(asset =>
+    ...sections.filter(section => section.topic === 'context'),
+    ...briefs.map(asset => ({ title: asset.name + ' · ' + asset.symbol, body: <Chapter asset={asset} analysis={analysis}/> })),
+    ...(count ? [{ title: 'Market overview', body: <Market assets={briefs}/> }] : []),
+    ...sections.filter(section => ['valuation','comparison'].includes(section.topic)),
+    ...(pairs.length ? [{ title: 'What changed', body: <Changes run={run} pairs={pairs} selectBaseline={selectBaseline}/> }] : []),
+    ...sections.filter(section => !['context','valuation','comparison'].includes(section.topic)),
+    ...(gaps.length ? [{ title: 'Research limitations', body: <ul>{gaps.map((gap, i) => <li key={i}>{gap}</li>)}</ul> }] : []),
+    { title: 'Evidence and sources', body: <>
+      {analysis.articles?.length ? <><p>Web evidence comes from search excerpts. Open the source for full context.</p>
+        {analysis.articles.map(article => <div key={article.url}><Citation article={article}/>
+          <small>Retrieved {article.retrieved_at.slice(0,10)} · {article.recent ? 'Within 30 days of research' : 'Background'}</small>
+        </div>)}</> : null}
+      {briefs.length ? briefs.map(asset =>
       <div key={asset.source}><h3>{asset.symbol} · {asset.source}</h3>
         <Observations asset={asset} facts={asset.facts} exact/>
-      </div>) : <p>No asset evidence was recorded.</p> },
+      </div>) : <p>No asset evidence was recorded.</p>}</> },
+    { title: 'Research actions', body: <><Outcomes run={run}/>{run.pending_interrupt && <p>Awaiting your review. Close this report to approve or skip the proposed save.</p>}</> },
   ]
 
   useLayoutEffect(() => {
@@ -227,7 +345,7 @@ export function Journal(props: Props) {
   const [open, setOpen] = useState(false)
   return <>
     <div className="journal-invite row">
-      <div><div className="journal-label">Field journal</div><h2>Research report</h2></div>
+      <div><div className="journal-label">Field journal</div><h2>Research report</h2>{props.run.pending_interrupt && <span>Analysis ready · Awaiting your review</span>}</div>
       <button onClick={() => setOpen(true)} aria-haspopup="dialog">Read full report ↗</button>
     </div>
     {open && createPortal(<Reader {...props} close={() => setOpen(false)}/>, document.body)}

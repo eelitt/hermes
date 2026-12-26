@@ -1,6 +1,6 @@
 # Architecture
 
-Owner: runtime structure and trust boundaries. Last updated: 2026-12-23.
+Owner: runtime structure and trust boundaries. Last updated: 2026-12-26.
 
 ## System
 
@@ -45,6 +45,7 @@ Create files only in their roadmap phase. Do not introduce parallel packages. Pa
 
 | Files | Responsibility |
 | --- | --- |
+| `graph/nodes/quality.py` | Citation categories, identity and event evidence checks |
 | `cli.py`, `config.py`, `llm.py` | Typer commands, `Settings`, `get_chat_model()` |
 | `tracing.py`, `runs.py` | Trace, estimate and JSON log; shared run orchestration from Phase 4 |
 | `mcp_runtime.py`, `servers/market.py`, `servers/local.py` | Adapter configuration and allowlists; separately launched server modules |
@@ -92,7 +93,7 @@ A confirmed tool failure is recorded and the run continues. An uncertain write s
 
 ## Serve process
 
-Phase 7 only. Routes, cookies, and the snapshot are in `ui.md`.
+The guarded operator may query the local domain database for read-only watchlist pages. All mutations still go through the checkpointed actor and local server. Routes, cookies, and the snapshot are in `ui.md`.
 
 | Rule | Value |
 | --- | --- |
@@ -107,6 +108,8 @@ Phase 7 only. Routes, cookies, and the snapshot are in `ui.md`.
 The CLI holds a shared OS lock on `.runner.lock` alongside its per-thread lock. The server requires exclusive ownership before writing `serve.lock` and reconciling checkpoints. The OS releases ownership on process exit; the presence of `.runner.lock` alone does not block startup.
 
 A live pid in `serve.lock` means `hermes run` and `hermes resume` exit without opening `checkpoints.db`. `hermes trace` reads the trace file only and still runs. The message includes `host` and `port` from the lock. A lock whose pid is not running is deleted, and the new process continues.
+
+The authenticated operator can remove a terminal run through the runner. Exclude queued, active, stopped and approval-pending runs. In one domain transaction remove the terminal row, reserve its ID and mark cleanup pending. Hide it from operator history before the first await. Remove the active trace, delete the checkpoint thread and clear the pending marker. Retry interrupted cleanup on startup or an explicit retry. Retain the run ID to prevent reusing action IDs. This is a user operation outside the agent tool catalog.
 
 ## Recovery
 

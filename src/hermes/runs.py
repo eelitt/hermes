@@ -140,7 +140,10 @@ def _start(root: Path, thread_id: str, goal: str | None) -> str:
                 raise HermesError(f"Thread is already {row['status']}")
             return row["goal"]
         else:
-            if (root / "runs" / f"{thread_id}.json").exists():
+            reserved = conn.execute(
+                "SELECT 1 FROM deleted_runs WHERE id=?", (thread_id,)
+            ).fetchone()
+            if reserved or (root / "runs" / f"{thread_id}.json").exists():
                 raise HermesError(f"Thread already exists: {thread_id}")
             try:
                 conn.execute(
@@ -179,6 +182,8 @@ def _snapshot(trace: Trace, values: dict) -> None:
         "action_index",
         "research_rounds",
         "reads_used",
+        "deep",
+        "read_limit",
         "research_turns_used",
         "auto_approve",
     ):
@@ -239,6 +244,8 @@ async def _saver(stack: AsyncExitStack, root: Path) -> Any:
             state.ResearchNote,
             state.SnapshotFact,
             state.AssetBrief,
+            state.Finding,
+            state.Article,
             state.WatchCandidate,
             state.ProposedAction,
             state.Analysis,
@@ -301,6 +308,7 @@ def _restore_row(settings: Settings, key: str) -> Trace:
     if row is None:
         raise HermesError("Unknown thread")
     trace = _restore(settings, row)
+    trace.data["created_at"] = row["created_at"]
     if trace.data.get("preservation_failed"):
         raise TraceBlocked(trace.data["error"])
     return trace
@@ -317,6 +325,9 @@ async def serving(settings: Settings, tools: list[BaseTool] | None) -> AsyncIter
             inspector = build_graph([], saver, settings=settings)
             with db.connect(root) as conn:
                 rows = conn.execute("SELECT * FROM runs ORDER BY created_at").fetchall()
+                pending = conn.execute("SELECT id FROM pending_deletions").fetchall()
+            for item in pending:
+                await cleanup_deleted(root, saver, item["id"])
             history = {}
             for row in rows:
                 key = row["id"]
@@ -348,10 +359,46 @@ async def serving(settings: Settings, tools: list[BaseTool] | None) -> AsyncIter
             yield Session(saver, tools, gaps, history)
 
 
+async def cleanup_deleted(root: Path, saver: Any, key: str) -> bool:
+    validate_thread(key)
+    try:
+        (root / "runs" / f"{key}.json").unlink(missing_ok=True)
+        await saver.adelete_thread(key)
+        with db.connect(root) as conn:
+            conn.execute("DELETE FROM pending_deletions WHERE id=?", (key,))
+    except (OSError, sqlite3.Error):
+        return False
+    return True
+
+
+async def delete_run(settings: Settings, session: Session, key: str) -> bool:
+    validate_thread(key)
+    root = settings.data_dir
+    with db.connect(root) as conn:
+        if key in session.history:
+            deleted = conn.execute(
+                "DELETE FROM runs WHERE id=? AND status IN ('completed','cancelled','failed')",
+                (key,),
+            )
+            if not deleted.rowcount:
+                raise HermesError("Run is not terminal")
+            conn.execute("INSERT INTO deleted_runs (id) VALUES (?)", (key,))
+            conn.execute("INSERT INTO pending_deletions (id) VALUES (?)", (key,))
+        elif not conn.execute("SELECT 1 FROM pending_deletions WHERE id=?", (key,)).fetchone():
+            raise HermesError("Unknown deletion")
+    session.history.pop(key, None)
+    return await cleanup_deleted(root, session.saver, key)
+
+
 def enqueue(settings: Settings, key: str, goal: str) -> dict:
     validate_thread(key)
     _start(settings.data_dir, key, goal)
-    return Trace(settings, key, goal, sorted(READ_TOOLS)).data
+    data = Trace(settings, key, goal, sorted(READ_TOOLS)).data
+    with db.connect(settings.data_dir) as conn:
+        data["created_at"] = conn.execute(
+            "SELECT created_at FROM runs WHERE id=?", (key,)
+        ).fetchone()[0]
+    return data
 
 
 def terminate(settings: Settings, data: dict, exc: BaseException | None = None) -> None:
@@ -386,6 +433,7 @@ async def run(
     *,
     goal: str | None = None,
     yes: bool = False,
+    deep: bool = False,
     decision: dict | None = None,
     ask: Callable[[dict], bool] | None = None,
     model: Any = None,
@@ -399,6 +447,8 @@ async def run(
     load_settings()
     from langgraph.types import Command
 
+    if goal is not None and deep:
+        settings = settings.model_copy(update={"max_tool_calls": settings.deep_max_tool_calls})
     root = settings.data_dir
     config: RunnableConfig = {"configurable": {"thread_id": thread_id}, "recursion_limit": 64}
     started = perf_counter()
@@ -434,7 +484,12 @@ async def run(
                 if pending and not (decision or yes or ask):
                     return trace.data
             else:
-                command = {"goal": goal, "auto_approve": yes or settings.auto_approve}
+                command = {
+                    "goal": goal,
+                    "auto_approve": yes or settings.auto_approve,
+                    "deep": deep,
+                    "read_limit": settings.deep_max_tool_calls if deep else settings.max_tool_calls,
+                }
 
             gaps = session.gaps if session else []
             if session:
@@ -460,6 +515,8 @@ async def run(
                 trace = Trace(
                     settings, thread_id, goal, [t.name for t in tools if t.name not in WRITE_TOOLS]
                 )
+                if session:
+                    trace.data["created_at"] = session.history[thread_id].get("created_at")
                 trace.event("run.started", goal=goal, **trace.data["llm"])
             if gaps:
                 trace.data.setdefault("server_gaps", []).extend(gaps)

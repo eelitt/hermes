@@ -1,6 +1,6 @@
 from datetime import datetime
 from operator import add
-from typing import Annotated, Any, Literal, TypedDict
+from typing import Annotated, Any, Literal, NotRequired, TypedDict
 
 from pydantic import BaseModel, Field
 
@@ -17,7 +17,15 @@ class PlanStep(BaseModel):
     status: Literal["pending", "done", "skipped"] = "pending"
 
 
+type Topic = Literal["context", "catalyst", "risk", "valuation", "monitor", "comparison", "news"]
+
+
 class Plan(BaseModel):
+    topics: list[Topic] = Field(
+        default_factory=list, description="Research objectives. Empty for price only."
+    )
+    verify_identity: bool = False
+    news_query: str | None = Field(default=None, max_length=500)
     steps: list[PlanStep] = Field(max_length=5)
     in_scope: bool
     save_requested: bool = False
@@ -107,8 +115,42 @@ class BriefProse(BaseModel):
     )
 
 
+class Finding(BaseModel):
+    topic: Topic | Literal["bull", "bear", "event"]
+    asset: str | None = Field(
+        default=None,
+        description="Exact asset source ID, or public identifier for web-only research",
+    )
+    basis: Literal["reported", "interpretation", "speculation"] = "interpretation"
+    signal: str | None = Field(default=None, max_length=400)
+    event_date: str | None = None
+    event_end: str | None = None
+    timing: Literal["scheduled", "estimated"] | None = None
+    conflict: bool = False
+    warning: str | None = None
+    text: str = Field(min_length=1, max_length=700)
+    sources: list[str] = Field(min_length=1, max_length=6)
+    impact: str | None = Field(default=None, max_length=500)
+
+
+class Article(BaseModel):
+    title: str
+    url: str
+    publisher: str
+    category: str = "Unclassified"
+    published_at: str | None
+    retrieved_at: datetime
+    recent: bool
+
+
 class Draft(BaseModel):
-    summary: str
+    findings: list[Finding] = []
+    identity_conflicts: list[str] = Field(
+        default_factory=list, description="Unresolved asset source IDs"
+    )
+    summary: str = Field(
+        description="Conclusion only. Exclude watch/pass decisions, save intent and workflow."
+    )
     briefs: list[BriefProse]
     gaps: list[str] = []
     missing_evidence: list[str] = Field(
@@ -130,12 +172,16 @@ class DraftWithNote(Draft):
 
 
 class AssetBrief(BriefProse):
+    identity_checked: bool = False
     asset_type: AssetType
     symbol: str
     name: str
     facts: list[SnapshotFact]
     already_watched: bool | None
     prior_thesis: str | None = None
+    prior_risks: list[str] = []
+    prior_criteria: str | None = None
+    prior_flip: str | None = None
 
 
 class WatchCandidate(BaseModel):
@@ -157,6 +203,9 @@ class ProposedAction(BaseModel):
 
 
 class Analysis(BaseModel):
+    findings: list[Finding] = []
+    articles: list[Article] = []
+    limitations: list[str] | None = None
     summary: str
     briefs: list[AssetBrief]
     candidates: list[WatchCandidate]
@@ -177,6 +226,8 @@ def merge_actions(old: list[ActionRecord], new: list[ActionRecord]) -> list[Acti
 
 
 class State(TypedDict):
+    deep: NotRequired[bool]
+    read_limit: NotRequired[int]
     goal: str
     plan: Plan | None
     notes: Annotated[list[ResearchNote], add]

@@ -71,10 +71,10 @@ def _summary(data: dict, path: Path) -> None:
         typer.echo(f"Export: {data['artifact_path']}")
 
 
-def _execute(thread_id: str, goal: str | None, yes: bool) -> None:
+def _execute(thread_id: str, goal: str | None, yes: bool, deep: bool = False) -> None:
     try:
         settings = load_settings()
-        data = asyncio.run(run(settings, thread_id, goal=goal, yes=yes, ask=_confirm))
+        data = asyncio.run(run(settings, thread_id, goal=goal, yes=yes, deep=deep, ask=_confirm))
     except (HermesError, OSError, sqlite3.Error, ValidationError) as exc:
         typer.echo(
             str(exc) if isinstance(exc, HermesError) else f"Startup error: {type(exc).__name__}",
@@ -89,11 +89,12 @@ def _execute(thread_id: str, goal: str | None, yes: bool) -> None:
 @app.command("run")
 def start(
     goal: str,
+    deep: Annotated[bool, typer.Option("--deep", help="Use the deeper research budget.")] = False,
     thread: Annotated[str | None, typer.Option("--thread")] = None,
     yes: Annotated[bool, typer.Option("--yes", help="Approve all writes for this run.")] = False,
 ) -> None:
     """Start a research run."""
-    _execute(uuid.uuid4().hex if thread is None else thread, goal, yes)
+    _execute(uuid.uuid4().hex if thread is None else thread, goal, yes, deep)
 
 
 @app.command()

@@ -87,11 +87,10 @@ export function Timeline({ run, progress }: { run: Run; progress: Progress | nul
       </li>}
       <li data-current={stage === 'analyzing'} data-ready={!!run.analysis}><b>Analysis</b> · {run.analysis ? 'Findings available' : stage === 'analyzing' ? 'In progress' : 'No findings yet'}</li>
       {!!actions.length && <li data-current={stage === 'awaiting_approval'} data-ready={actions.every(a => ['completed','failed','rejected'].includes(a.status))}><b>Proposed actions</b>
-        {actions.map(a => <div key={a.action_id}>{a.tool_name.replaceAll('_', ' ')} · {a.status}</div>)}
+        {actions.map(a => <div key={a.action_id}>{a.tool_name === 'watchlist_add' ? 'Watchlist save' : a.tool_name === 'note_save' ? 'Note save' : 'Markdown export'} · {a.status}</div>)}
       </li>}
       {!liveRun(run) && <li className={stage}><b>{statusText(run)}</b></li>}
     </ol>
-    {run.analysis?.gaps.map((gap, i) => <p key={i}>{gap}</p>)}
   </>
   return <section className="process">{stage === 'done'
     ? <details><summary>Research process</summary>{content}</details>

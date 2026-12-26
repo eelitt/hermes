@@ -1,6 +1,6 @@
 # Data
 
-Owner: SQLite schema, checkpoints, traces, and export format. Last updated: 2026-12-23.
+Owner: SQLite schema, checkpoints, traces, and export format. Last updated: 2026-12-26.
 
 ## Files
 
@@ -27,6 +27,8 @@ PRAGMA foreign_keys=ON;
 ```
 
 Open short-lived connections. `hermes.runs` and the local server may both write `hermes.db`. Graph nodes may not. One graph process opens `checkpoints.db`. The lock is in `architecture.md`.
+
+Deletion commits terminal row removal, ID reservation and a `pending_deletions` entry atomically. Cleanup removes the active trace and checkpoint thread idempotently before clearing that entry. After cleanup keep only the ID in `deleted_runs` to block reuse. Watchlist entries, notes, receipts, Markdown exports, preserved damaged files and shared event logs remain.
 
 ## Domain schema
 
@@ -64,6 +66,8 @@ CREATE TABLE IF NOT EXISTS write_receipts (
   result_json TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS pending_deletions (id TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS deleted_runs (id TEXT PRIMARY KEY COLLATE NOCASE);
 CREATE TABLE IF NOT EXISTS runs (
   id TEXT PRIMARY KEY,
   goal TEXT NOT NULL,
@@ -104,7 +108,7 @@ Phase 8.1 adds optional fields to version 2. `history_incomplete` marks a rebuil
 
 `cost.coverage_incomplete` means the invocation denominator is unavailable for legacy or rebuilt history. Retain legacy node flags in `usage_incomplete`. Timelines expose `known_active_ms` for measured segments and `timing_incomplete` for unknown durations or missing history. Leave `active_ms` null when partial. Recovered approval waits require the original interrupt start and checkpointed decision time. Leave the duration unknown when either is missing.
 
-New files use `trace_version: 2` and preserve the original fields shown below. Store UTC `started_at`, `spans` in invocation order and a `cost` summary. Each span has an opaque ID, parent ID, sequence, kind, name, timestamps, status and duration in milliseconds when known. Record starts before dispatch. Leave incomplete attempts interrupted on recovery. Preserve legacy files and show only recoverable details.
+Record `deep` and effective `read_limit` in new run checkpoints and snapshots. Older traces can omit them. New files use `trace_version: 2` and preserve the original fields shown below. Store UTC `started_at`, `spans` in invocation order and a `cost` summary. Each span has an opaque ID, parent ID, sequence, kind, name, timestamps, status and duration in milliseconds when known. Record starts before dispatch. Leave incomplete attempts interrupted on recovery. Preserve legacy files and show only recoverable details.
 
 | Kind | Details |
 | --- | --- |
@@ -212,19 +216,14 @@ When `briefs` is empty, the body still has every heading. `## Evidence` carries 
 
 When `briefs` is not empty, `## Evidence` has one `### {symbol}` block per brief, in brief order:
 
-- `What it is: {what_it_is}`
-- `Source: {source}`
+- `What it is: {what_it_is}` when known and distinct from cited context
+- `Market data: {source}`
 - one line per fact, in the field order in `graph.md`: `{field}: {value} ({source})`, appending `, as of {as_of}` when `as_of` is not null
-- `Already watched: yes` and `Prior thesis: {prior_thesis}` for a match; `Already watched: no` for confirmed absence; `Already watched: unknown` for null
+- Prior thesis when available
 
-`## Candidates` has one `### {symbol}` block per brief, in the same order:
+`## Candidates` includes only proposed watches, in brief order, with symbol, reassessment condition, confidence, thesis, risks and entry criteria. If none qualify, state that no changes are proposed.
 
-- `Disposition: watch` or `Disposition: pass`
-- `Flip if: {flip_if}`
-- `Confidence: {confidence}. {confidence_basis}`
-- for a watch: the thesis, one line per risk, and the entry criteria
-
-`## Risks` lists the risks from briefs whose disposition is `watch`. A pass has no risk lines.
+Include evidence categories, warnings, bull and bear cases with observable signals, dated upcoming events with timing labels and reported versus inferred claims. Interactive baseline comparisons stay local and outside frozen Markdown. Append cited non-risk findings and article references to `## Evidence`. Include analytical risks under `## Risks` regardless of candidate disposition, alongside any watch-specific risks. Use readable save names and states for prior actions and plain-language limitations under `## Gaps`. Preserve the exact frozen export for approval and recovery. Historical files are unchanged.
 
 ## Privacy
 

@@ -1,5 +1,6 @@
 import { LiveTrace } from './Observability'
-import { Journal, observation } from './Journal'
+import { comparisons } from './comparisons'
+import { Changes, Journal, observation, Findings, limitations, showProfile } from './Journal'
 import { Timeline } from './Activity'
 import { useRef, useState } from 'react'
 import {
@@ -62,39 +63,47 @@ function Export({ run, developer }: { run: Run; developer: boolean }) {
   </section>
 }
 
-function PlainAsset({ asset }: { asset: Brief }) {
-  const watch = asset.disposition === 'watch'
+function PlainAsset({ asset, analysis }: { asset: Brief; analysis: NonNullable<Run['analysis']> }) {
   return <article className="plain-asset">
     <div className="row">
       <h3>{asset.name} <small>{asset.symbol}</small></h3>
-      <span className="status">{watch ? 'Watchlist candidate' : 'No watchlist proposal'}</span>
     </div>
-    {asset.what_it_is && asset.what_it_is !== 'unknown' && <p>{asset.what_it_is}</p>}
-    <p>Already on your watchlist: {asset.already_watched == null ? 'unknown' : asset.already_watched ? 'yes' : 'no'}</p>
+    {showProfile(analysis, asset) && <p>{asset.what_it_is}</p>}
+    {asset.prior_thesis && <p><b>Saved thesis</b> {asset.prior_thesis}</p>}
     {keyFacts(asset.facts).map((fact, i) => <div className="fact" key={i}>
       <b>{factLabel(fact.field)}</b><span>{observation(asset, fact)}</span>
     </div>)}
-    {asset.thesis && <p>{asset.thesis}</p>}
-    {asset.risks.length > 0 && <><b>Risks</b><ul>{asset.risks.map((risk, i) => <li key={i}>{risk}</li>)}</ul></>}
-    {asset.entry_criteria && <p><b>Entry criteria:</b> {asset.entry_criteria}</p>}
-    <p><b>What would change this:</b> {asset.flip_if}</p>
+    {asset.risks.length > 0 && <details><summary>Watchlist risks</summary><ul>{asset.risks.map((risk,i) => <li key={i}>{risk}</li>)}</ul></details>}
   </article>
 }
 
-function PlainApproval({ action }: { action: Proposal }) {
+function PlainApproval({ action, run }: { action: Proposal; run: Run }) {
+  const watch = action.tool_name === 'watchlist_add'
+  const prior = watch && run.analysis?.briefs.find(b => b.asset_type === action.arguments.asset_type && b.symbol === action.arguments.symbol && b.already_watched)
   return <>
-    <h2>{approvalTitle(action)}</h2>
-    <p>{action.reason}</p>
-    <dl className="plain-args">{approvalFields(action).map(([label, value]) => <div key={label}>
+    <h2>{prior ? 'Update your saved thesis for ' + prior.symbol + '?' : approvalTitle(action)}</h2>
+    <p>{watch ? 'Saves this thesis locally for future research, replacing an existing entry for this asset. No alerts or automatic monitoring.' :
+      action.tool_name === 'export_markdown' ? 'Creates a local Markdown file. You can still read the report if you skip this.' : 'Saves the following note locally.'}</p>
+    <div className={prior ? 'approval-compare' : ''}>
+    {prior && <div><h3>Saved at research time</h3><dl className="plain-args">
+      <dt>Name</dt><dd>{prior.name}</dd>
+      <dt>Ticker</dt><dd>{prior.symbol}</dd>
+      <dt>Type</dt><dd>{prior.asset_type}</dd>
+      <dt>Why watch</dt><dd>{prior.prior_thesis}</dd>
+      <dt>Entry criteria</dt><dd>{prior.prior_criteria ?? 'Unavailable'}</dd>
+      <dt>What would change this</dt><dd>{prior.prior_flip ?? 'Unavailable'}</dd>
+      <dt>Risks</dt><dd>{prior.prior_risks?.join('\n') || 'Unavailable'}</dd>
+    </dl></div>}
+    <div>{prior && <h3>Proposed replacement</h3>}<dl className="plain-args">{approvalFields(action).map(([label, value]) => <div key={label}>
       <dt>{label}</dt>
       <dd>{value}</dd>
-    </div>)}</dl>
+    </div>)}</dl></div></div>
   </>
 }
 
-type Props = Pick<ReturnType<typeof useRuns>, 'post' | 'busy' | 'progress'> & { run: Run; developer: boolean; initialTrace: boolean; edit: () => void; board: () => void }
+type Props = Pick<ReturnType<typeof useRuns>, 'runs' | 'post' | 'deleteRun' | 'busy' | 'progress'> & { run: Run; developer: boolean; initialTrace: boolean; edit: () => void; board: () => void }
 
-export function Detail({ run, post, busy, progress, developer, initialTrace, edit, board }: Props) {
+export function Detail({ run, runs, post, deleteRun, busy, progress, developer, initialTrace, edit, board }: Props) {
   const [trace, setTrace] = useState(initialTrace)
   const { pending_interrupt: pending, analysis, plan } = run
   const url = path(run.id)
@@ -104,10 +113,24 @@ export function Detail({ run, post, busy, progress, developer, initialTrace, edi
     post(`${url}/approval`, { action_id, tool_name, approved })
   }
   const confirm = useRef<HTMLDialogElement>(null)
+  const deletion = useRef<HTMLDialogElement>(null)
   const problem = outcome(run)
   const stop = () => post(url + '/cancel')
   const controls = <div className="buttons">
     <button onClick={board}>Board</button>
+    {['done', 'failed', 'cancelled'].includes(run.stage) && <>
+      <button disabled={busy} onClick={() => deletion.current?.showModal()}>Delete research</button>
+      <dialog className="confirm" ref={deletion} aria-labelledby="delete-title">
+        <h2 id="delete-title">Delete this research?</h2>
+        <p>{run.goal}</p>
+        <p>This permanently removes the report, trace and checkpoints from Hermes.</p>
+        <p>Saved watchlist entries, notes and exported files will remain.</p>
+        <div className="buttons">
+          <button onClick={() => deletion.current?.close()}>Keep research</button>
+          <button disabled={busy} onClick={() => { deletion.current?.close(); deleteRun(run.id) }}>Delete permanently</button>
+        </div>
+      </dialog>
+    </>}
     <dialog className="confirm" ref={confirm} aria-labelledby="stop-title">
       <h2 id="stop-title">Stop this research?</h2>
       <p>Previously completed saves and exports will remain.</p>
@@ -127,10 +150,34 @@ export function Detail({ run, post, busy, progress, developer, initialTrace, edi
     <p>{problem}</p>
     <button onClick={edit}>{plan?.in_scope === false || run.stage === 'stopped' ? 'Edit goal' : 'Start again'}</button>
   </section>
-  const decisions = pending && <div className="buttons">
-    <button disabled={busy} onClick={() => decide(false)}>{developer ? 'Reject' : 'Skip'}</button>
-    <button disabled={busy} className="primary" onClick={() => decide(true)}>{developer ? 'Approve' : 'Save'}</button>
-  </div>
+  const review = pending && <section className="approval" key={pending.action_id}>
+    <PlainApproval action={pending} run={run}/>
+    {developer && <details><summary>Frozen write arguments</summary><Arguments action={pending}/></details>}
+    <div className="buttons">
+      <button disabled={busy} onClick={() => decide(false)}>Skip</button>
+      <button disabled={busy} className="primary" onClick={() => decide(true)}>Approve</button>
+    </div>
+  </section>
+  const [chosen, choose] = useState<Record<string, string>>({})
+  const history = {
+    run, pairs: comparisons(run, runs, chosen),
+    selectBaseline: (source: string, id: string) => choose(old => ({ ...old, [source]: id })),
+  }
+  const journal = analysis && plan?.in_scope && <Journal {...history} analysis={analysis}/>
+  const overview = analysis && plan?.in_scope !== false && <section>
+    <div className="row"><h2>What we found</h2><button onClick={edit}>Research again</button></div>
+    {run.started_at && <small>{run.deep ? 'Deep research' : 'Research'} on {run.started_at.slice(0,10)}</small>}
+    <Findings analysis={analysis} topic="context" preview/>
+    {analysis.briefs.map(asset => <PlainAsset asset={asset} analysis={analysis} key={asset.source}/>)}
+    <p className="conclusion">{analysis.summary}</p>
+    <Changes {...history} preview/>
+    {(['event','catalyst','risk'] as const).map(topic =>
+      <Findings key={topic} analysis={analysis} topic={topic} preview/>)}
+    {!!limitations(analysis).length && <div className="limits"><h3>Research limitations</h3>
+      {limitations(analysis).slice(0, 3).map(message => <p key={message}><small>{message}</small></p>)}
+      {limitations(analysis).length > 3 && <small>See all {limitations(analysis).length} limitations in the full report.</small>}
+    </div>}
+  </section>
   if (!developer) {
     return <div className="detail plain">
       <div className="row">
@@ -139,21 +186,10 @@ export function Detail({ run, post, busy, progress, developer, initialTrace, edi
       </div>
       <h1 tabIndex={-1}>{run.goal}</h1>
       {explanation}
-      {pending && <section className="approval" key={pending.action_id}>
-        <PlainApproval action={pending} />
-        {decisions}
-      </section>}
-      {run.stage === 'done' && plan?.in_scope && analysis
-        ? <Journal run={run} analysis={analysis} />
-        : run.artifact_path && <Export run={run} developer={false} />}
+      {journal || (run.artifact_path && <Export run={run} developer={false} />)}
+      {review}
       {run.stage !== 'done' && <Timeline run={run} progress={progress}/>}
-      {analysis && plan?.in_scope !== false && <section>
-        <h2>What we found</h2>
-        {run.stage === 'done' && <small>Analyst interpretation</small>}
-        <p>{analysis.summary}</p>
-        {analysis.briefs.map((asset, i) => <PlainAsset asset={asset} key={i} />)}
-        {analysis.gaps.length > 0 && <p>Some details were missing, so a few points may be incomplete.</p>}
-      </section>}
+      {overview}
       {run.stage === 'done' && <Timeline run={run} progress={progress}/>}
     </div>
   }
@@ -167,25 +203,23 @@ export function Detail({ run, post, busy, progress, developer, initialTrace, edi
     {explanation}
     {run.error && <p role="alert">{run.error}</p>}
     {progress && <pre role="status">{Object.entries(progress).filter(([, v]) => v != null).map(([k, v]) => k === 'event' ? String(v) : `${k}: ${v}`).join(' · ')}</pre>}
-    {pending && <section className="approval" key={pending.action_id}>
-      <h2>Approve write · {pending.tool_name}</h2>
-      <Arguments action={pending} />
-      {decisions}
-    </section>}
+    {journal}
+    {review}
     <div className="trace-tabs">
       <button aria-pressed={!trace} onClick={() => setTrace(false)}>Research</button>
       <button aria-pressed={trace} onClick={() => setTrace(true)}>Execution trace</button>
     </div>
     {trace ? <LiveTrace url={url} progress={progress} run={run}/> : <>
+    {overview}
     {run.artifact_path && <Export run={run} developer />}
     {analysis && <section>
-      <h2>Analysis</h2>
-      <p>{analysis.summary}</p>
+      <details><summary>Analysis diagnostics</summary>
       {analysis.briefs.map((asset, i) => <Asset asset={asset} key={i} />)}
       <details><summary>Watch candidates · {analysis.candidates.length}</summary>
         {analysis.candidates.map((asset, i) => <Asset asset={asset} key={i} />)}
       </details>
       {analysis.gaps.length > 0 && <><h3>Gaps</h3><ul>{analysis.gaps.map((gap, i) => <li key={i}>{gap}</li>)}</ul></>}
+      </details>
     </section>}
     {plan && <section>
       <h2>Research plan</h2>

@@ -1,6 +1,6 @@
 # Tech stack
 
-Owner: languages, libraries, and rejected options. Last updated: 2026-12-23.
+Owner: languages, libraries, and rejected options. Last updated: 2026-12-26.
 
 Implement from this file. Add a decision-log row before substituting a library.
 
@@ -110,3 +110,6 @@ Declare `fastmcp` directly even if `langchain[mcp]` already pulls it in. Server 
 | D28 | 2026-12-23 | Phase 8 keeps versioned JSON spans and derives local dashboards from them to preserve offline recovery. Use integer Grok USD ticks for exact accounting. Optional `opentelemetry-sdk` and `opentelemetry-exporter-otlp-proto-http` send only allowlisted metadata to a collector without a required account. |
 | D29 | 2026-12-23 | Phase 8.1 preserves damaged traces before rebuilding from checkpoints and run rows under the runner lock. Mark missing history explicitly so recovery keeps durable approvals without inventing calls or costs. |
 | D30 | 2026-12-23 | Phase 9 isolates serial, paid Grok and OpenAI benchmarks from live research. Declare langchain-openai directly for model injection. Use synthetic in-process MCP data and fixed Analyst cases to compare decisions reproducibly. Publish only local, allowlisted summaries after full runs. |
+| D31 | 2026-12-26 | Separate cited research findings from write candidates so manual review never gates reading analysis. Serve paginated watchlist reads through the existing guarded operator and domain database. Keep writes in the checkpointed actor. |
+| D32 | 2026-12-26 | Let the authenticated operator delete terminal research history through the runner. Reserve deleted IDs to prevent replay against retained saves and receipts. |
+| D33 | 2026-12-26 | Commit terminal removal and pending cleanup together so crashes cannot expose partial reports. Checkpoint the selected read budget. Compute history comparisons locally to avoid extra model calls and disclosure. |

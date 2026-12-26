@@ -44,7 +44,35 @@ export interface Candidate {
   confidence: string
 }
 
+export interface Finding {
+  topic: 'context' | 'catalyst' | 'risk' | 'valuation' | 'monitor' | 'comparison' | 'news' | 'bull' | 'bear' | 'event'
+  asset?: string | null
+  basis?: string
+  warning?: string | null
+  signal?: string | null
+  timing?: string | null
+  event_date?: string | null
+  event_end?: string | null
+  text: string
+  sources: string[]
+  impact?: string | null
+}
+
+export interface Article {
+  title: string
+  url: string
+  publisher: string
+  category?: string
+  published_at: string | null
+  retrieved_at: string
+  recent: boolean
+}
+
 export interface Brief extends Candidate {
+  identity_checked?: boolean
+  prior_risks?: string[]
+  prior_criteria?: string | null
+  prior_flip?: string | null
   source: string
   what_it_is: string
   disposition: string
@@ -73,10 +101,15 @@ export interface Run {
   stage: keyof typeof labels
   next_node: keyof typeof stopped | null
   queue_position: number | null
+  created_at?: string | null
+  started_at?: string | null
+  finished_at?: string | null
+  deep?: boolean
+  read_limit?: number
   research_rounds: number
   plan: { steps: { id: string; objective: string; status: string; tool_names: string[] }[]; in_scope: boolean; refusal_reason: string | null } | null
   notes: { claim: string; source: string; kind: string }[]
-  analysis: { summary: string; briefs: Brief[]; gaps: string[]; candidates: Candidate[] } | null
+  analysis: { findings?: Finding[]; articles?: Article[]; limitations?: string[] | null; summary: string; briefs: Brief[]; gaps: string[]; candidates: Candidate[] } | null
   actions: (Proposal & { status: string; result: string | null })[]
   pending_interrupt: Proposal | null
   artifact_path: string | null
@@ -115,8 +148,9 @@ export function useRuns() {
   const [selected, select] = useState<string | null>(null)
   const [connected, setConnected] = useState<boolean | null>(null)
   const [error, setError] = useState('')
+  const [cleanupId, setCleanupId] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const uncertain = useRef<{ id: string; goal: string; auto_approve: boolean } | null>(null)
+  const uncertain = useRef<{ id: string; goal: string; auto_approve: boolean; deep: boolean } | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [progress, setProgress] = useState<Progress | null>(null)
   const version = useRef(0)
@@ -191,10 +225,27 @@ export function useRuns() {
     }
   }
 
-  async function start(goal: string, auto: boolean) {
+  async function deleteRun(id: string) {
+    setBusy(true)
+    setError('')
+    try {
+      const result = await request(path(id) + '/delete', { method: 'POST' })
+      setCleanupId(result.status === 202 ? id : null)
+      version.current++
+      setRuns(rows => rows.filter(row => row.id !== id))
+      select(current => current === id ? null : current)
+    } catch (err) {
+      setError(err instanceof RequestError ? err.message : 'Could not confirm deletion. Check run history.')
+    } finally {
+      setBusy(false)
+      refresh()
+    }
+  }
+
+  async function start(goal: string, auto: boolean, deep: boolean) {
     const saved = uncertain.current
-    const submission = saved && saved.goal === goal && saved.auto_approve === auto
-      ? saved : { id: crypto.randomUUID().replaceAll('-', ''), goal, auto_approve: auto }
+    const submission = saved && saved.goal === goal && saved.auto_approve === auto && saved.deep === deep
+      ? saved : { id: crypto.randomUUID().replaceAll('-', ''), goal, auto_approve: auto, deep }
     setSubmitting(true)
     try {
       const row = await post('/runs', submission)
@@ -217,5 +268,5 @@ export function useRuns() {
     }
   }
 
-  return { runs, run, select, start, submitting, post, error, setError, connected, busy: busy || submitting, progress: live ? progress : null }
+  return { runs, run, select, start, deleteRun, cleanupId, submitting, post, error, setError, connected, busy: busy || submitting, progress: live ? progress : null }
 }

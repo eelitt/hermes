@@ -122,6 +122,8 @@ header {
   padding:0; gap:0; background:none;
 }
 .operator-nav:has(button:nth-child(4)) { --tabs:4 }
+.operator-nav:has(button:nth-child(5)) { --tabs:5 }
+.operator-nav:has(button:nth-child(5)) button { padding-inline:9px }
 @property --destination { syntax:"<number>"; initial-value:0; inherits:false }
 .operator-nav::before, .operator-nav::after {
   --destination:var(--active);
@@ -241,6 +243,7 @@ form:focus-within { box-shadow: 0 0 0 3px color-mix(in srgb,var(--teal) 18%,tran
 .timeline li div { margin-top:8px; font-size:14px }
 .process details:first-child { margin:0 }
 .confirm, .popover { background:var(--surface); color:var(--ink); padding:22px; border:1px solid var(--line); border-radius:16px; box-shadow:0 20px 70px #030e2430; max-width:94vw }
+.confirm { width:min(440px,94vw); overflow-wrap:anywhere }
 .confirm::backdrop { background:#040b1dc4 }
 .popover { position:fixed; margin:0; inset:calc(var(--bar) + var(--inset) + 8px) var(--inset) auto auto; width:350px; max-height:calc(100dvh - 155px); overflow:auto }
 .popover h2 { margin-bottom:14px }
@@ -320,4 +323,66 @@ form:focus-within { box-shadow: 0 0 0 3px color-mix(in srgb,var(--teal) 18%,tran
 @media(max-width:360px) {
   .brand { font-size:0; gap:0 }
   .operator-nav button { letter-spacing:-.03em }
+}
+
+.findings { margin-top:22px; overflow-wrap:anywhere }
+.findings article { border-top:0; padding:0 0 0 16px; margin:15px 0; border-left:2px solid var(--teal) }
+.findings.risk article { border-color:var(--amber) }
+.findings.news article { border-color:var(--blue) }
+.citation { margin:8px 0; font:500 14px/1.5 'Inter Variable',sans-serif; overflow-wrap:anywhere }
+.citation a,a.citation { color:var(--teal); text-underline-offset:3px }
+.citation small,.findings small { display:block }
+.journal details { font-size:14px; font-weight:400; margin:6px 0; max-width:32ch }
+.journal summary { cursor:pointer; color:var(--teal) }
+.approval-compare,.saved-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px }
+.approval-compare > div { background:var(--tint); padding:14px; border-radius:14px; overflow-wrap:anywhere }
+.approval .plain-args dd { white-space:pre-wrap; overflow-wrap:anywhere }
+.watchlist.detail { width:min(1060px,94%); margin-bottom:30px }
+.watchlist .filters { margin:24px 0; flex-wrap:wrap }
+.journal nav button span { flex:none; white-space:nowrap }
+.watchlist .search { display:flex; flex-wrap:nowrap; flex:1 1 210px; margin:0; background:var(--surface) }
+.watchlist select { font:inherit; border:1px solid var(--edge); background:var(--surface); color:var(--ink); padding:9px; border-radius:12px }
+.saved-grid section { margin:0; display:flex; flex-direction:column; gap:12px; overflow-wrap:anywhere }
+.saved-grid .buttons { margin-top:auto; padding-top:14px }
+.saved-grid strong { color:var(--teal); letter-spacing:.08em }
+.saved-grid h2 { font:500 28px/1.1 var(--title) }
+.saved-grid + .row { margin-top:18px }
+@media(max-width:1260px) {
+  .operator-nav button,.operator-nav:has(button:nth-child(5)) button { padding-inline:5px }
+  .header-end { gap:4px }
+}
+@media(max-width:1020px) {
+  .operator-nav svg { display:none }
+}
+@media(max-width:760px) {
+  .approval-compare,.saved-grid { grid-template-columns:1fr }
+  .watchlist.detail { padding:20px 14px }
+  .operator-nav button,.operator-nav:has(button:nth-child(5)) button { padding-inline:0 }
+  .operator-nav:has(button:nth-child(5)) { grid-template-columns:.75fr .75fr 1fr 1.15fr 1.15fr }
+  .operator-nav:has(button:nth-child(5))::before,.operator-nav:has(button:nth-child(5))::after { display:none }
+  .operator-nav:has(button:nth-child(5)) button[aria-pressed=true]::after {
+    content:''; position:absolute; bottom:0; width:5px; height:5px; background:var(--teal); border-radius:50%; box-shadow:0 0 10px var(--teal)
+  }
+}
+@media(max-width:375px) {
+  .operator-nav:has(button:nth-child(5)) button { font-size:10px }
+}
+
+.toolbar { flex-wrap:wrap; gap:12px }
+.changes, .limits, .conclusion { margin-top:24px; padding-top:18px; border-top:1px solid var(--line) }
+.changes label { display:grid; gap:8px; margin:16px 0; min-width:0 }
+.changes select { max-width:100%; min-width:0; text-overflow:ellipsis }
+.change-row, .arguments { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:5px 16px; overflow-wrap:anywhere }
+.change-row { border-bottom:1px solid var(--line); padding:12px 0 }
+.change-row > :nth-child(even) { text-align:right }
+.change-row b, .findings .basis { color:var(--teal) }
+.arguments > div { background:var(--wash); padding:14px; border-radius:12px; margin-top:16px }
+.findings .basis { text-transform:uppercase; font-size:11px; letter-spacing:.09em }
+.findings.bear article { border-color:var(--amber) }
+.findings.event article { border-color:var(--blue) }
+.findings .warning { color:var(--amber); margin-bottom:8px; font-weight:600 }
+.limits p { margin:5px 0 }
+@media(max-width:600px) {
+  .arguments { grid-template-columns:1fr }
+  .toolbar label { font-size:13px }
 }

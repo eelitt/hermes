@@ -65,7 +65,7 @@ def test_process_recovery(tmp_path: Path) -> None:
         saved = dict(conn.execute("SELECT * FROM watchlist_items").fetchone())
     again = worker("retry")
     assert again["pending"]["action_id"] == "restart:1"
-    assert "watchlist_add: completed" in again["pending"]["arguments"]["body_markdown"]
+    assert "Watchlist save: completed" in again["pending"]["arguments"]["body_markdown"]
     assert again["actions"][0]["status"] == "completed"
     worker("finish", 82)
     with db.connect(tmp_path) as conn:
@@ -177,7 +177,7 @@ async def test_manual_rejection_and_stale_decisions(settings: Settings) -> None:
         assert not (settings.data_dir / "exports").exists()
         finished = await runs.run(settings, "manual", tools=tools, yes=True)
         assert [a["status"] for a in finished["actions"]] == ["rejected", "completed"]
-        assert "watchlist_add: rejected" in Path(finished["artifact_path"]).read_text(
+        assert "Watchlist save: rejected" in Path(finished["artifact_path"]).read_text(
             encoding="utf-8"
         )
         with pytest.raises(runs.HermesError, match="already completed"):
@@ -199,7 +199,7 @@ async def test_auto_approval_and_confirmed_failure(settings: Settings) -> None:
     assert [a["status"] for a in data["actions"]] == ["failed", "completed"]
     assert all(a["decided_at"] and a["decision"] == "automatic" for a in data["actions"])
     assert data["tool_calls"][-2]["error_code"] == "ticker_conflict"
-    assert "watchlist_add: failed" in Path(data["artifact_path"]).read_text(encoding="utf-8")
+    assert "Watchlist save: failed" in Path(data["artifact_path"]).read_text(encoding="utf-8")
     from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
     async with AsyncSqliteSaver.from_conn_string(
@@ -247,7 +247,7 @@ def test_interactive_cli(settings: Settings, monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setenv("XAI_API_KEY", "not-a-real-key")
     monkeypatch.setattr(runs, "open_tools", in_process)
     monkeypatch.setattr(runs, "get_chat_model", lambda _: scripted())
-    paused = runner.invoke(app, ["run", "Watch", "--thread", "review"], input="y\n")
+    paused = runner.invoke(app, ["run", "Watch", "--thread", "review", "--deep"], input="y\n")
     assert "Approve review:0?" in paused.stdout and "Approve review:1?" in paused.stdout
     assert not (settings.data_dir / "exports").exists()
     resumed = runner.invoke(app, ["resume", "review"], input="y\n")
@@ -255,6 +255,8 @@ def test_interactive_cli(settings: Settings, monkeypatch: pytest.MonkeyPatch) ->
     assert "Approve review:1?" in resumed.stdout and "Approve review:0?" not in resumed.stdout
     assert "review (completed)" in resumed.stdout and "Server gap: edgar" in resumed.stdout
     assert (settings.data_dir / "exports" / "review.md").exists()
+    saved = json.loads((settings.data_dir / "runs" / "review.json").read_bytes())
+    assert saved["deep"] and saved["read_limit"] == 12
 
 
 @pytest.mark.asyncio

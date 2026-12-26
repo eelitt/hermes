@@ -1,7 +1,8 @@
 import asyncio
 import json
 import os
-from contextlib import asynccontextmanager
+import sqlite3
+from contextlib import asynccontextmanager, closing
 from pathlib import Path
 from uuid import uuid4
 
@@ -116,7 +117,7 @@ async def test_auth_origin_static_page_and_validation(settings: Settings, tmp_pa
             assert (await c.get("/runs", headers={"Origin": origin})).status_code == 200
         del c.headers["Authorization"]
         path = f"/runs/{uuid4().hex}"
-        for url in ("/runs", path, f"{path}/events", f"{path}/export"):
+        for url in ("/runs", "/watchlist", path, f"{path}/events", f"{path}/export"):
             error(await c.get(url), 401, "unauthorized")
         for url in ("/runs", f"{path}/approval", f"{path}/cancel", f"{path}/resume"):
             error(await c.post(url), 401, "unauthorized")
@@ -220,6 +221,17 @@ async def test_two_saves_stale_approval_and_export(settings: Settings) -> None:
             assert final["stage"] == "done" and final["status"] == "completed"
             assert [a["status"] for a in final["actions"]] == ["completed"] * 3
             assert Path(final["artifact_path"]).read_text(encoding="utf-8") == markdown
+            page = (await c.get("/watchlist?limit=1")).json()
+            assert page["has_more"] and len(page["items"]) == 1
+            second_page = (await c.get("/watchlist?limit=1&offset=1")).json()
+            assert not second_page["has_more"]
+            assert second_page["items"][0]["symbol"] != page["items"][0]["symbol"]
+            saved = (await c.get("/watchlist?q=btc&asset_type=crypto")).json()["items"]
+            assert len(saved) == 1 and saved[0]["risks"] == ["Risk"]
+            assert saved[0]["source_run_id"] == run_id
+            assert not (await c.get("/watchlist?asset_type=equity")).json()["items"]
+            error(await c.get("/watchlist?limit=0"), 400, "invalid_input")
+            assert (await c.post("/watchlist")).status_code == 405
             download = await c.get(f"{path}/export")
             assert download.headers["content-type"].startswith("text/markdown")
             assert download.text == markdown
@@ -350,3 +362,120 @@ async def test_queue_limit_cancel_and_stopped_resume(
             assert resumed["stage"] == "done"
             assert resumed["actions"][0]["action_id"] == result["actions"][0]["action_id"]
             assert len(model.calls) == 3
+
+
+@pytest.mark.parametrize("export", [False, True])
+async def test_read_analysis_does_not_authorize_saves(settings: Settings, export: bool) -> None:
+    key = uuid4().hex
+    path = f"/runs/{key}"
+    async with servers(settings) as tools, api(settings, tools, scripted()) as c:
+        await c.post("/runs", json={"id": key, "goal": GOAL, "auto_approve": False})
+        review = await settled(c, path)
+        assert review["analysis"]["briefs"][0]["symbol"] == "BTC"
+        assert (await c.get(path)).json() == review
+        with db.connect(settings.data_dir) as conn:
+            assert not conn.execute("SELECT * FROM write_receipts").fetchall()
+        await c.post(path + "/approval", json=decision(review, False))
+        pending = await settled(c, path)
+        assert decision(pending)["tool_name"] == "export_markdown"
+        assert pending["analysis"] == review["analysis"]
+        await c.post(path + "/approval", json=decision(pending, export))
+        final = await settled(c, path)
+        assert final["analysis"] == review["analysis"]
+        assert bool(final["artifact_path"]) == export
+        with db.connect(settings.data_dir) as conn:
+            assert not conn.execute("SELECT * FROM watchlist_items").fetchall()
+            assert conn.execute("SELECT count(*) FROM write_receipts").fetchone()[0] == 0
+        if export:
+            assert Path(final["artifact_path"]).is_file()
+
+
+async def test_delete_finished_research(settings: Settings) -> None:
+    key = uuid4().hex
+    path = f"/runs/{key}"
+    payload = {"id": key, "goal": GOAL, "auto_approve": False}
+    async with servers(settings) as tools, api(settings, tools, scripted()) as c:
+        await c.post("/runs", json=payload)
+        pending = await settled(c, path)
+        error(await c.post(path + "/delete"), 409, "not_deletable")
+        await c.post(path + "/approval", json=decision(pending))
+        export = await settled(c, path)
+        await c.post(path + "/approval", json=decision(export))
+        final = await settled(c, path)
+        assert final["status"] == "completed"
+        assert (await c.get(path + "/delete")).status_code == 405
+        assert (await c.post(path + "/delete")).status_code == 204
+        error(await c.get(path), 404, "not_found")
+        assert not (settings.data_dir / "runs" / f"{key}.json").exists()
+        with closing(sqlite3.connect(settings.data_dir / "checkpoints.db")) as conn:
+            for table in ("checkpoints", "writes"):
+                assert not conn.execute(
+                    f"SELECT 1 FROM {table} WHERE thread_id=?", (key,)
+                ).fetchone()
+        assert Path(final["artifact_path"]).is_file()
+        assert (await c.get("/watchlist")).json()["items"]
+    async with servers(settings) as tools, api(settings, tools, scripted()) as c:
+        assert (await c.get("/runs")).json() == []
+        error(await c.post("/runs", json=payload), 400, "invalid_input")
+
+
+@pytest.mark.parametrize("failure", ["database", "unlink", "checkpoint"])
+async def test_recover_deletion(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
+
+    key = uuid4().hex
+    path = f"/runs/{key}"
+    trace = settings.data_dir / "runs" / f"{key}.json"
+    async with servers(settings) as tools, api(settings, tools, scripted()) as c:
+        await c.post("/runs", json={"id": key, "goal": GOAL, "deep": True, "auto_approve": False})
+        review = await settled(c, path)
+        assert review["read_limit"] == 12 and review["deep"] and review["started_at"]
+        settings.deep_max_tool_calls = 9
+        await c.post(path + "/approval", json=decision(review, False))
+        pending = await settled(c, path)
+        assert pending["read_limit"] == 12
+        await c.post(path + "/approval", json=decision(pending, False))
+        assert (await settled(c, path))["finished_at"]
+        if failure == "database":
+            with db.connect(settings.data_dir) as conn:
+                conn.execute(
+                    "CREATE TRIGGER fail_delete BEFORE INSERT ON pending_deletions "
+                    "BEGIN SELECT RAISE(ABORT, 'fail'); END"
+                )
+            error(await c.post(path + "/delete"), 503, "delete_failed")
+            assert (await c.get(path)).status_code == 200 and trace.is_file()
+            with db.connect(settings.data_dir) as conn:
+                conn.execute("DROP TRIGGER fail_delete")
+            assert (await c.post(path + "/delete")).status_code == 204
+        else:
+            with monkeypatch.context() as patch:
+                if failure == "unlink":
+                    unlink = Path.unlink
+
+                    def blocked(file, **kwargs):
+                        if file == trace:
+                            raise PermissionError
+                        return unlink(file, **kwargs)
+
+                    patch.setattr(Path, "unlink", blocked)
+                else:
+
+                    async def blocked_checkpoint(self, thread_id):
+                        raise sqlite3.OperationalError
+
+                    patch.setattr(AsyncSqliteSaver, "adelete_thread", blocked_checkpoint)
+                assert (await c.post(path + "/delete")).status_code == 202
+            error(await c.get(path), 404, "not_found")
+            if failure == "unlink":
+                assert (await c.post(path + "/delete")).status_code == 204
+    async with servers(settings) as tools, api(settings, tools, scripted()) as c:
+        assert (await c.get("/runs")).json() == []
+        assert not trace.exists()
+        with db.connect(settings.data_dir) as conn:
+            assert not conn.execute("SELECT id FROM pending_deletions").fetchall()
+        with closing(sqlite3.connect(settings.data_dir / "checkpoints.db")) as conn:
+            assert not conn.execute(
+                "SELECT 1 FROM checkpoints WHERE thread_id=?", (key,)
+            ).fetchall()

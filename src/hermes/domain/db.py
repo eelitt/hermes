@@ -38,6 +38,8 @@ CREATE TABLE IF NOT EXISTS write_receipts (
   request_json TEXT NOT NULL,
   result_json TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS pending_deletions (id TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS deleted_runs (id TEXT PRIMARY KEY COLLATE NOCASE);
 CREATE TABLE IF NOT EXISTS runs (
   id TEXT PRIMARY KEY,
   goal TEXT NOT NULL,
@@ -73,6 +75,19 @@ def _item(row: sqlite3.Row) -> dict:
     item = dict(row)
     item["risks"] = json.loads(item.pop("risks_json"))
     return item
+
+
+def watchlist_page(data_dir: Path, query: str, kind: str, offset: int, limit: int) -> dict:
+    with connect(data_dir) as db:
+        rows = db.execute(
+            """SELECT * FROM watchlist_items
+               WHERE (? = '' OR asset_type = ?)
+                 AND (instr(lower(name), lower(?)) OR instr(lower(symbol), lower(?))
+                      OR instr(lower(coalesce(coin_id,'')), lower(?)))
+               ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?""",
+            (kind, kind, query, query, query, limit + 1, offset),
+        ).fetchall()
+    return {"items": [_item(row) for row in rows[:limit]], "has_more": len(rows) > limit}
 
 
 def watchlist_list(data_dir: Path, query: WatchList) -> dict:

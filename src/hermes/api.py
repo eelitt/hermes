@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import sqlite3
 from collections import defaultdict
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
@@ -44,6 +45,8 @@ MESSAGES = {
     "queue_full": (409, "The run queue is full."),
     "not_resumable": (409, "Only stopped runs can resume."),
     "trace_blocked": (409, "Could not preserve damaged trace. Check file access."),
+    "delete_failed": (503, "Deletion failed. Check database access and retry."),
+    "not_deletable": (409, "Only finished research can be deleted."),
     "not_cancellable": (409, "The run has already finished."),
 }
 
@@ -80,7 +83,7 @@ class Guard:
             ):
                 error = "forbidden_origin"
             elif (
-                scope["path"].startswith(("/runs", "/observability", "/evaluations"))
+                scope["path"].startswith(("/runs", "/watchlist", "/observability", "/evaluations"))
                 and request.cookies.get("hermes_token") != self.token
                 and headers.get("authorization") != f"Bearer {self.token}"
             ):
@@ -100,6 +103,7 @@ class Operator:
         self.listeners: dict[str, set[asyncio.Queue]] = defaultdict(set)
         self.closing = False
         self.cancelling: set[str] = set()
+        self.deleting: set[str] = set()
 
     def snapshot(self, key: str) -> dict:
         if key not in self.history:
@@ -120,6 +124,11 @@ class Operator:
             for field in (
                 "id",
                 "goal",
+                "deep",
+                "read_limit",
+                "created_at",
+                "started_at",
+                "finished_at",
                 "plan",
                 "analysis",
                 "actions",
@@ -168,7 +177,14 @@ class Operator:
             raise Problem("queue_full")
         if "goal" in options:
             self.history[key] = runs.enqueue(self.settings, key, options["goal"])
-            self.history[key]["next_node"] = "planner"
+            deep = options.get("deep", False)
+            self.history[key].update(
+                next_node="planner",
+                deep=deep,
+                read_limit=self.settings.deep_max_tool_calls
+                if deep
+                else self.settings.max_tool_calls,
+            )
         self.queue[key] = options
         if self.task is None:
             self.dispatch()
@@ -192,6 +208,7 @@ class Operator:
             settings,
             key,
             goal=options.get("goal"),
+            deep=options.get("deep", False),
             decision=options.get("decision"),
             model=self.model,
             session=self.session,
@@ -294,20 +311,22 @@ def create_app(
             return JSONResponse([op.snapshot(key) for key in reversed(op.history)])
         data = await body(request)
         key, goal = data.get("id"), data.get("goal")
+        deep = data.get("deep", False)
         auto = data.get("auto_approve", settings.auto_approve)
         if (
             not isinstance(key, str)
             or not isinstance(goal, str)
             or not goal.strip()
             or type(auto) is not bool
-            or data.keys() - {"id", "goal", "auto_approve"}
+            or type(deep) is not bool
+            or data.keys() - {"id", "goal", "auto_approve", "deep"}
         ):
             raise Problem("invalid_input")
         try:
             runs.validate_thread(key)
             if key in op.history:
                 return JSONResponse(op.snapshot(key))
-            return JSONResponse(op.schedule(key, goal=goal, auto=auto))
+            return JSONResponse(op.schedule(key, goal=goal, auto=auto, deep=deep))
         except runs.HermesError as exc:
             raise Problem("invalid_input") from exc
 
@@ -315,10 +334,28 @@ def create_app(
         op: Operator = request.app.state.operator
         key = request.path_params["key"]
         action = request.path_params.get("action")
-        mutation = action in ("approval", "resume", "cancel")
+        mutation = action in ("approval", "resume", "cancel", "delete")
         if mutation != (request.method == "POST"):
             return Response(status_code=405)
         decision = await body(request) if action == "approval" else {}
+        if action == "delete":
+            if key in op.deleting:
+                raise Problem("not_deletable")
+            if key in op.history:
+                if op.snapshot(key)["status"] not in TERMINAL or key in op.queue:
+                    raise Problem("not_deletable")
+                if op.history[key].get("preservation_failed"):
+                    raise Problem("trace_blocked")
+            op.deleting.add(key)
+            try:
+                complete = await runs.delete_run(settings, op.session, key)
+            except runs.HermesError as exc:
+                raise Problem("not_found") from exc
+            except (OSError, sqlite3.Error) as exc:
+                raise Problem("delete_failed") from exc
+            finally:
+                op.deleting.discard(key)
+            return Response(status_code=204 if complete else 202)
         snap = op.snapshot(key)
         if mutation and op.history[key].get("preservation_failed"):
             raise Problem("trace_blocked")
@@ -371,6 +408,24 @@ def create_app(
                 raise Problem("not_found")
         return JSONResponse(snap)
 
+    async def watchlist(request: Request) -> Response:
+        params = request.query_params
+        kind = params.get("asset_type", "")
+        query = params.get("q", "").strip()
+        try:
+            offset = int(params.get("offset", "0"))
+            limit = int(params.get("limit", "20"))
+        except ValueError as exc:
+            raise Problem("invalid_input") from exc
+        if not (
+            0 <= offset <= 2**31 - 1 and 1 <= limit <= 100 and kind in ("", "crypto", "equity")
+        ):
+            raise Problem("invalid_input")
+        page = await asyncio.to_thread(
+            db.watchlist_page, settings.data_dir, query, kind, offset, limit
+        )
+        return JSONResponse(page, headers={"Cache-Control": "no-store"})
+
     async def metrics(request: Request) -> Response:
         filters = dict(request.query_params)
         if filters.get("days", "7") not in {"1", "7", "30", "all"}:
@@ -421,6 +476,7 @@ def create_app(
         Route("/evaluations/reports", benchmarks),
         Route("/evaluations/reports/{key}", benchmarks),
         Route("/evaluations/{key}", evaluations),
+        Route("/watchlist", watchlist),
         Route("/runs", collection, methods=["GET", "POST"]),
         Route("/runs/{key}", detail),
         Route("/runs/{key}/{action}", detail, methods=["GET", "POST"]),

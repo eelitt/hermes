@@ -1,6 +1,14 @@
 # Evaluation and tests
 
-Owner: the harness, golden tasks, and required automated tests. Last updated: 2026-12-23.
+Owner: the harness, golden tasks, and required automated tests. Last updated: 2026-12-26.
+
+## Research and approval regression cases
+
+Exercise mixed-asset profile gaps, invalid prices, conflicting crypto IDs, unrelated listing results, summary correction, citation categories, cases, speculative and unsupported dates. Test both read budgets, news reservation, depth persistence through approval and interrupted deletion across the database, trace and checkpoint boundaries. Run local comparison tests for baseline selection and removal, units, missing dates and identity mismatches.
+
+Check web-only introductions, profile fallback without duplicate export text and terminal deletion across restart. Verify pending approval protection, checkpoint removal, ID reservation and retained saves.
+
+Use synthetic uncertain SPCX research, conflicting symbols, fabricated references, missing dates, news failures and price-only goals. Assert topic coverage or limitations, preservation of analytical risks without saves and bounded retries. Exercise guarded watchlist browsing, pagination and search. Confirm reading pending analysis leaves the decision untouched, skipping all writes preserves the findings and skipping watchlist while accepting export writes only the reviewed file.
 
 ## Principles
 

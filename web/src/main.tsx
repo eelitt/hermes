@@ -9,6 +9,7 @@ import { Icon } from './graphics'
 import { Detail } from './Detail'
 import { Operations, Evaluations } from './Observability'
 import { AgentReports, EvaluationTabs } from './AgentReports'
+import { Watchlist } from './Watchlist'
 import { Board } from './Board'
 import { Activity, summary } from './Activity'
 import { Appearance, Sky } from './Appearance'
@@ -28,13 +29,13 @@ function readMode(): Mode {
 }
 
 function Composer({ start, busy, developer, draft, setDraft }: {
-  start: (goal: string, auto: boolean) => Promise<boolean>
+  start: (goal: string, auto: boolean, deep: boolean) => Promise<boolean>
   busy: boolean; developer: boolean
-  draft: { goal: string; auto: boolean }
-  setDraft: (draft: { goal: string; auto: boolean }) => void
+  draft: { goal: string; auto: boolean; deep: boolean }
+  setDraft: (draft: { goal: string; auto: boolean; deep: boolean }) => void
 }) {
-  const { goal, auto } = draft
-  const setGoal = (goal: string) => setDraft({ goal, auto })
+  const { goal, auto, deep } = draft
+  const setGoal = (goal: string) => setDraft({ goal, auto, deep })
   const input = useRef<HTMLTextAreaElement>(null)
   return <div className="desk">
     <div className="intro">
@@ -44,8 +45,8 @@ function Composer({ start, busy, developer, draft, setDraft }: {
     </div>
     <form onSubmit={async event => {
       event.preventDefault()
-      if (goal.trim() && !busy && await start(goal.trim(), auto)) {
-        setDraft({ goal: '', auto: false })
+      if (goal.trim() && !busy && await start(goal.trim(), auto, deep)) {
+        setDraft({ goal: '', auto: false, deep: false })
       }
     }}>
       <textarea aria-label="Research goal" placeholder="What would you like to research?"
@@ -54,8 +55,12 @@ function Composer({ start, busy, developer, draft, setDraft }: {
           if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) e.currentTarget.form?.requestSubmit()
         }}/>
       <div className="toolbar">
+        <label title="Use up to 12 reads to check primary sources and upcoming dates">
+          <input type="checkbox" role="switch" checked={deep} onChange={e => setDraft({ ...draft, deep: e.target.checked })} disabled={busy}/>
+          Deep research
+        </label>
         <label title={developer ? 'Allow watchlist saves, notes and exports without asking for this run' : 'Save to the watchlist and write the report without asking'}>
-          <input type="checkbox" role="switch" checked={auto} onChange={e => setDraft({ goal, auto: e.target.checked })} disabled={busy}/>
+          <input type="checkbox" role="switch" checked={auto} onChange={e => setDraft({ ...draft, auto: e.target.checked })} disabled={busy}/>
           {developer ? 'Auto-approve writes' : 'Save without asking'}
         </label>
         <button className="launch start" disabled={busy || !goal.trim()}>{busy ? 'Starting…' : 'Start research'} <Icon name="arrow" /></button>
@@ -85,7 +90,7 @@ function App() {
   const developer = mode === 'developer'
   const filtered = runs.filter(row => row.goal.toLowerCase().includes(query.trim().toLowerCase()))
   useEffect(() => { localStorage.setItem('hermes.ui.mode', mode) }, [mode])
-  const [draft, setDraft] = useState({ goal: '', auto: false })
+  const [draft, setDraft] = useState({ goal: '', auto: false, deep: false })
   const [follow, setFollow] = useState<string | null>(null)
   const navigation = useRef(0)
   function leave() {
@@ -100,9 +105,9 @@ function App() {
     leave()
     setBoard(true)
   }
-  async function start(goal: string, auto: boolean) {
+  async function start(goal: string, auto: boolean, deep: boolean) {
     const origin = navigation.current
-    const accepted = await state.start(goal, auto)
+    const accepted = await state.start(goal, auto, deep)
     if (!accepted) return false
     if (origin === navigation.current) {
       showBoard()
@@ -134,7 +139,12 @@ function App() {
   const newRun = <button className="launch new" onClick={() => open(null)}>
     <span className="launch-icon"><Icon name="plus"/></span>New research
   </button>
-  const pages = developer ? ['Operations','Evaluations'] : ['Agent report']
+  function research(goal: string) {
+    if (draft.goal && draft.goal !== goal && !window.confirm('Replace your current draft with this research goal?')) return
+    setDraft({ goal, auto: false, deep: false })
+    open(null)
+  }
+  const pages = developer ? ['Watchlist','Operations','Evaluations'] : ['Watchlist','Agent report']
   const activeTab = dashboard ? 2 + pages.indexOf(dashboard) : Number(board)
   return <>
     <Sky ascending={!!follow && board} rows={runs} stage={run?.stage} board={board} dashboard={!!dashboard} connected={connected} submitting={state.submitting}/>
@@ -147,7 +157,7 @@ function App() {
           <Icon name={view}/>{view === 'board' ? 'Board' : 'Detail'}
         </button>)}
         {pages.map(name => <button key={name} aria-pressed={dashboard === name}
-          onClick={() => {leave(); setBoard(false); show(name)}}><Icon name={name === "Operations" ? "signal" : name === "Evaluations" ? "stars" : "chart"}/>{name}</button>)}
+          onClick={() => {leave(); setBoard(false); show(name)}}><Icon name={name === "Watchlist" ? "watch" : name === "Operations" ? "signal" : name === "Evaluations" ? "stars" : "chart"}/>{name}</button>)}
       </nav>
       <div className="header-end">
         <Activity rows={runs} current={!board && !dashboard && !drawer ? run?.id : undefined} open={open} board={showBoard} connected={connected}/>
@@ -176,7 +186,11 @@ function App() {
       </div>
     </header>
     {connected === false && <div role="alert">Cannot load runs. Check the local Hermes server and reload to renew access. Retrying…</div>}
+    {state.cleanupId && <div role="alert">Removed from history. Check file access to finish cleanup.
+      <button disabled={state.busy} onClick={() => state.cleanupId && state.deleteRun(state.cleanupId)}>Retry cleanup</button>
+    </div>}
     {error && <div role="alert">{error}<button aria-label="Dismiss" onClick={() => setError('')}><Icon name="close"/></button></div>}
+    {dashboard === 'Watchlist' && <Watchlist runs={runs} open={open} research={research}/>}
     {developer && dashboard === 'Operations' && <Operations open={open}/>}
     {developer && dashboard === 'Evaluations' && <EvaluationTabs><Evaluations/></EvaluationTabs>}
     {!developer && dashboard === 'Agent report' && <main className="detail dashboard"><h1>Agent report</h1><AgentReports/></main>}
@@ -199,11 +213,7 @@ function App() {
       </aside>
       <main>
         <div hidden={!!run}><Composer start={start} busy={state.busy} developer={developer} draft={draft} setDraft={setDraft}/></div>
-        {!dashboard && !board && run && <Detail board={showBoard} edit={() => {
-          if (draft.goal && draft.goal !== run.goal && !window.confirm('Replace your current draft with this research goal?')) return
-          setDraft({ goal: run.goal, auto: false })
-          open(null)
-        }} initialTrace={traceId === run.id} key={run.id} {...state} run={run} developer={developer}/>}
+        {!dashboard && !board && run && <Detail board={showBoard} edit={() => research(run.goal)} initialTrace={traceId === run.id} key={run.id} {...state} run={run} developer={developer}/>}
       </main>
     </div>
   </>

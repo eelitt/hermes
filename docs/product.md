@@ -1,6 +1,6 @@
 # Product
 
-Owner: product scope. Last updated: 2026-12-19.
+Owner: product scope. Last updated: 2026-12-26.
 
 ## Summary
 
@@ -51,6 +51,16 @@ These stay out of the codebase until `roadmap.md` opens a phase for them:
 ## Scope gate
 
 The planner sets `in_scope` to true only when the goal can be satisfied with the tools in `mcp.md` and the actions allowed above. Mixed goals keep the in-scope part and record the rest as a gap. A goal that is entirely out of scope skips research and ends with a short refusal. It does not export. `in_scope` is that planner flag. No code classifier inspects the goal text. `refusal-05` in `evaluation.md` is the live check that a trade request is marked out of scope.
+
+## Research and review
+
+Answer requested questions regardless of save intent. For substantive research, cover the business or asset, catalysts, risks, recent developments and what to monitor. Add valuation or comparison when requested. A missing watchlist request never means a negative investment assessment. Check uncertain identifiers before treating an asset as outside scope.
+
+Standard research uses up to eight reads by default. Opt-in Deep research uses up to twelve and seeks primary evidence and dated milestones. Both modes present the central tradeoff, cited bull and bear arguments when supported, source classifications and limitations. Scheduled events and estimates are distinct. Undated signals belong under What to monitor. Compare compatible past research on the same asset locally without another model call.
+
+Lead with a cited company or project introduction even when the market snapshot is missing, or explain the evidence gap. Users can delete finished research from history while retaining independent saves and exports.
+
+Both views can read analysis before deciding on each proposed save. The watchlist stores local theses, risks, criteria and invalidation conditions. It does not monitor prices or issue alerts. Reassessing a saved asset starts with an editable draft and never implies permission to update it.
 
 ## Quality bar
 

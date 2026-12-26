@@ -1,6 +1,6 @@
 # Operator UI
 
-Owner: the Phase 7 localhost page and its HTTP contract. Last updated: 2026-12-25.
+Owner: the Phase 7 localhost page and its HTTP contract. Last updated: 2026-12-26.
 
 Implement this document in Phase 7, after Phase 6's exit criteria. Earlier phases do not add `web/`, `hermes.api`, or these routes. Process lock, startup reconciliation, and the single executing run are in `architecture.md`. Run status strings are in `data.md`. Progress-event emission is in `graph.md`.
 
@@ -27,13 +27,19 @@ In Animated mode the WebGL sky transitions between night and daylight over 1.5 s
 
 Detail lighting follows the selected run. Board prioritizes approvals, executing work and then the queue. Use neutral lighting while disconnected or viewing dashboards. Increase illumination from queued through planning and research, add a moving light during analysis, warm the horizon during approval, settle to teal on completion and subdue failed or stopped runs. Stage changes blend independently of theme changes. Keep status text authoritative.
 
-The floating header centers page navigation with a glowing indicator beneath the active label. Both New research buttons share a borderless glass surface and star icon. Start research uses a filled gradient. Its Settings menu switches **Researcher** and **Developer**. The choice is stored in `localStorage` as `hermes.ui.mode` and defaults to Researcher. Persist `researcher` or `developer`, migrating legacy `normal` to `researcher` and `admin` to `developer`. Unknown values use Researcher. Switching views preserves the selected run and pending approval. This preference stays in the browser and has no effect on authorization or the Researcher node in the graph. Developer detail shows `plan.steps`, `research_rounds`, `notes` (`claim`, `source`, `kind`), `analysis` (`summary`, `briefs`, `gaps`, `candidates`), `llm`, estimate against `usage`, `checker`, `actions`, `pending_interrupt`, and the latest `progress` event until the next `snapshot`. Researcher detail uses the same snapshot and progress stream, but shows plain-language status, activity, results, approvals and the report. It still shows the frozen approval arguments as readable fields. Render each brief's facts, disposition, and `flip_if` as text. Board cards show status, goal and queue position or activity. The entire card opens Detail. Reveal the arrow on hover or keyboard focus and keep it visible on touch devices. Keep Review and recovery actions visible. Empty columns use a dash with an accessible label. Use actual done and skipped counts for research coverage and an indeterminate indicator for unmeasured execution. Raw tool payloads and logs stay off the page. Developer can inspect the sanitized projections below.
+The floating header centers page navigation with a glowing indicator beneath the active label. Both New research buttons share a borderless glass surface and star icon. Start research uses a filled gradient. Its Settings menu switches **Researcher** and **Developer**. The choice is stored in `localStorage` as `hermes.ui.mode` and defaults to Researcher. Persist `researcher` or `developer`, migrating legacy `normal` to `researcher` and `admin` to `developer`. Unknown values use Researcher. Switching views preserves the selected run and pending approval. This preference stays in the browser and has no effect on authorization or the Researcher node in the graph. Developer detail shows `plan.steps`, `research_rounds`, `notes` (`claim`, `source`, `kind`), `analysis` (`summary`, `briefs`, `gaps`, `candidates`), `llm`, estimate against `usage`, `checker`, `actions`, `pending_interrupt`, and the latest `progress` event until the next `snapshot`. Researcher detail uses the same snapshot and progress stream, but shows plain-language status, activity, results, approvals and the report. It still shows the frozen approval arguments as readable fields. Keep routine pass decisions and raw gaps in Developer diagnostics. Board cards show status, goal and queue position or activity. The entire card opens Detail. Reveal the arrow on hover or keyboard focus and keep it visible on touch devices. Keep Review and recovery actions visible. Empty columns use a dash with an accessible label. Use actual done and skipped counts for research coverage and an indeterminate indicator for unmeasured execution. Raw tool payloads and logs stay off the page. Developer can inspect the sanitized projections below.
 
 Render `goal`, notes, summaries, and export markdown as text. Do not parse them as HTML.
 
-**Completed research.** Researcher opens on the overview. For an in-scope, finished run with analysis, offer **Read full report** even without an export. Open the Orbital Field Journal in a full-screen dialog over the same run. Back and Escape return to the overview at its previous position. Use sticky chapter navigation on desktop and a chapter selector on mobile. The decorative WebGL horizon pauses offscreen, respects reduced motion and has a static CSS fallback.
+**Research and review.** In both modes show the same overview and **Read full report** for in-scope runs with analysis, including while approval is pending. Reading never resolves a proposal. Show the exact proposed contents and prior watchlist assumptions side by side for updates when available. Offer Approve and Skip independently for each write. Open the Orbital Field Journal in a full-screen dialog over the same run. Back and Escape return to the overview at its previous position. Use sticky chapter navigation on desktop and a chapter selector on mobile. The decorative WebGL horizon pauses offscreen, respects reduced motion and has a static CSS fallback.
 
-Build the journal from the run snapshot. Show the summary and asset commentary as model interpretation, including the confidence basis. The checker does not verify numbers in prose. Distinguish watchlist proposals from recorded action outcomes and prior membership. A pass is not a negative investment judgment. Show specific gaps, empty evidence states and all recorded facts with source and observation time or an explicit missing timestamp. Preserve numeric precision. Compare market caps only within a known currency, compare matching P/E measures separately and center percentage changes on zero. Never synthesize missing observations or history. Offer the original Markdown as a download only when `artifact_path` is set. Developer and approval previews retain plain text.
+Lead the overview with **At a glance** and put it after the executive summary in the journal, including web-only findings. Avoid repeating a profile already covered there. Both modes offer **Delete research** for completed, failed or cancelled runs. Confirm the selected goal and explain retained saves before posting.
+
+Keep the overview concise with essential facts, main tradeoff, comparison highlights, nearest event, two catalysts and two risks, evidence labels and limitations. The journal adds full arguments, signals, scheduled and estimated events, recent developments, evidence and actions.
+
+Compare each asset locally with the latest completed compatible report finished by run creation. Allow older choices shared between the overview and journal. Require matching CoinGecko IDs or checked equity symbols and issuer names. Exclude ambiguous identities. Show both dated values for matching fields with compatible units and known currencies. Use percentage points for rates, differences for multiples and relative changes for prices, capitalization and volume. Show previous and current arguments side by side. Recompute options after deletion without model calls.
+
+Build the journal from the run snapshot. Show the summary and asset commentary as model interpretation, with confidence and cited topic chapters where available. The checker does not verify numbers in prose. Distinguish watchlist proposals from recorded action outcomes and prior membership. A pass is not a negative investment judgment. Show plain-language limitations, dated news with source links and impact, empty evidence states and all recorded facts with source and observation time or an explicit missing timestamp. Use compact units in the overview and retain precision in evidence. Compare market caps only within a known currency, compare matching P/E measures separately and center percentage changes on zero. Never synthesize missing observations or history. Offer the original Markdown as a download only when `artifact_path` is set. Developer and approval previews retain plain text.
 
 Cards and list rows move only when a `snapshot` says so. The page does not drag a card to another column. When a snapshot moves a board card to another column, the page animates that move. Only research coverage uses a determinate bar. Honor `prefers-reduced-motion`. A research retry sets `stage` back to `researching` and increments `research_rounds`.
 
@@ -83,7 +89,7 @@ Derive `stage` from `runs.status`, the queue, and the checkpoint. Do not store `
 
 ## Snapshot
 
-`GET /runs/{id}` and every successful `POST` below return one snapshot. `GET /runs` returns a JSON array of snapshots. A snapshot is structured run state. It does not include checkpoint bytes, environment variables, or a path the client may choose.
+`GET /runs/{id}` and every successful `POST` except deletion return one snapshot. `GET /runs` returns a JSON array of snapshots. A snapshot is structured run state. It does not include checkpoint bytes, environment variables, or a path the client may choose.
 
 | Field | Type |
 | --- | --- |
@@ -92,6 +98,8 @@ Derive `stage` from `runs.status`, the queue, and the checkpoint. Do not store `
 | `status` | `running`, `interrupted`, `completed`, `failed`, `cancelled` |
 | `stage` | `queued`, `planning`, `researching`, `analyzing`, `awaiting_approval`, `stopped`, `done`, `failed`, `cancelled` |
 | `queue_position` | integer or null |
+| `created_at`, `started_at`, `finished_at` | UTC timestamps or null |
+| `deep`, `read_limit` | boolean and integer, nullable for legacy data |
 | `research_rounds` | integer |
 | `next_node` | `planner`, `researcher`, `analyst`, `actor`, or null |
 | `plan` | `Plan` from `graph.md`, or null |
@@ -215,16 +223,20 @@ The client generates `id` with `uuid.uuid4().hex` and sends it on start. The sam
 
 | Method | Path | Request body | Success | Error |
 | --- | --- | --- | --- | --- |
+| `GET` | `/watchlist` | Optional `q`, `asset_type`, `offset`, `limit` | 200 `{items, has_more}` | 400 invalid filters |
 | `POST` | `/runs` | `StartRun` | 200 snapshot | 409 `queue_full` inserts no row |
 | `GET` | `/runs` | | 200 snapshot array | |
 | `GET` | `/runs/{id}` | | 200 snapshot | 404 `not_found` |
 | `GET` | `/runs/{id}/events` | | `text/event-stream` | 404 `not_found` |
 | `POST` | `/runs/{id}/approval` | `Approval` | 200 snapshot | 409 `approval_mismatch` |
+| `POST` | `/runs/{id}/delete` | empty | 204 complete or 202 cleanup pending | 409 `not_deletable` or 503 `delete_failed` |
 | `POST` | `/runs/{id}/cancel` | empty | 200 snapshot | 409 `not_cancellable` |
 | `POST` | `/runs/{id}/resume` | empty | 200 snapshot | 409 `not_resumable` or `queue_full` |
 | `GET` | `/runs/{id}/export` | | 200 `text/markdown` | 404 `not_found` |
 
 `POST /runs` when `id` already exists returns the current snapshot and does not enqueue another run. Apply that check before the queue cap.
+
+The optional boolean `deep` defaults to false. Include depth in start retry identity. Deletion returns no snapshot. For 202, offer Retry cleanup using the same POST. The operator retries pending cleanup on restart.
 
 When `auto_approve` is omitted, use `HERMES_AUTO_APPROVE`.
 
@@ -259,6 +271,8 @@ Error body:
 | `queue_full` | 409 | Twenty runs are already queued |
 | `not_found` | 404 | No `runs` row, or the export file is missing |
 | `approval_mismatch` | 409 | No pending decision matches both `action_id` and `tool_name` |
+| `delete_failed` | 503 | Could not commit deletion, check database access and retry |
+| `not_deletable` | 409 | Research is unfinished or deletion is in progress |
 | `not_cancellable` | 409 | Cancel called on a finished run |
 | `not_resumable` | 409 | Resume called when `stage` is not `stopped` |
 | `invalid_input` | 400 | Malformed JSON, empty `goal`, or an export path outside the data directory |
@@ -302,13 +316,17 @@ Use no-store responses. Developer is a display preference. Researcher mode and r
 
 Phase 8.1 matches the model filter against the initial model and each recorded model call, selecting whole runs. Display [partial history and timing](data.md#trace) on Developer screens. Metrics count runs with incomplete history and timing. A damaged trace that cannot be preserved blocks mutations for that thread with HTTP 409 `trace_blocked`. The report list keeps its array shape and returns the skipped file count in `X-Hermes-Unreadable-Reports`. Compare added, missing, recovered and regressed tasks, with baseline-only inspection. Show the reason when a cost delta is unavailable.
 
+## Watchlist
+
+Both modes offer a subdued orbital Watchlist. Filter stored rows by name, ticker or coin ID and optional asset type (crypto or equity). Read newest updates first, default offset 0 and limit 20 (1–100). Return stored watch fields including decoded risks, source run and update time. Send no-store. Show the original run when available. Research again prefills an editable draft using the saved identifier, resets automatic approval and requires submission. Confirm before replacing a different draft. There is no background monitoring.
+
 ## Auth and origin
 
 Phase 9 adds Agent report to Researcher navigation and Run history / Agent evals tabs under Developer Evaluations. Authenticated read-only GET endpoints `/evaluations/benchmarks` and `/evaluations/reports` list newest first. Append a timestamp ID for detail. Serve no-store, return 404 for missing entries. Only CLI starts paid benchmarks.
 
 Researcher opens the latest published report. Show a history selector, model choice, four plain-language measurements, a failure example when available and limitations. Technical details expand to methodology, denominators, comparisons and scenario results. Developer filters attempts by model, version and UTC date. Show provider errors separately, compare compatible baselines by task and repetition, inspect pre-check decisions and preview eligible summaries. Refresh reloads history and the current report.
 
-Every `/runs`, `/observability` and `/evaluations` route requires the cookie or the header. `GET /` serves the built page and does not require them.
+Every `/runs`, `/watchlist`, `/observability` and `/evaluations` route requires the cookie or the header. `GET /` serves the built page and does not require them.
 
 | Check | Rule |
 | --- | --- |
@@ -318,7 +336,7 @@ Every `/runs`, `/observability` and `/evaluations` route requires the cookie or 
 | `Host` | Must be `{HERMES_UI_HOST}:{HERMES_UI_PORT}`. Otherwise `forbidden_host`. |
 | `Origin` | Absent, the serve origin, or `http://127.0.0.1:5173`. Any other value is `forbidden_origin`. |
 
-The Vite dev server proxies `/runs`, `/observability` and `/evaluations` to `hermes serve` and sets the `Authorization` header from `VITE_HERMES_UI_TOKEN`.
+The Vite dev server proxies `/runs`, `/watchlist`, `/observability` and `/evaluations` to `hermes serve` and sets the `Authorization` header from `VITE_HERMES_UI_TOKEN`.
 
 ## Files
 

@@ -114,11 +114,11 @@ async def researcher(
             key[1], step_id=key[0], model_id=model_id, research_round=state["research_rounds"] + 1
         ) as call:
             result = await _invoke(reads[key[1]], args, settings.tool_timeout_seconds)
-            ok = bool(result.get("ok"))
-            code = None if ok else (result.get("error") or {}).get("code") or "upstream"
+            projected = project(key, args, result)
+            ok = projected[0].code == "ok"
+            code = None if ok else projected[0].code
             call.update(ok=ok, error_code=code, payload=result.get("data" if ok else "error"))
-        projected = project(key, args, result)
-        if ok:
+        if projected[0].code == "ok":
             successful.add(request_id)
             projected[0].metadata["request_id"] = request_id
         notes.extend(projected)
@@ -175,6 +175,13 @@ async def researcher(
                     notes.append(gap(("unplanned", name, None), "invalid_input"))
                     continue
             key = _key(plan, name, args, notes)
+            if (
+                plan.news_query
+                and used == limit - 1
+                and (key[0] == "unplanned" or key in attempts(notes))
+                and not any(n.step_id == "recent-news" for n in notes)
+            ):
+                continue
             await dispatch(key, args, call_info.get("span_id"))
         if used == before:
             break
@@ -188,6 +195,43 @@ async def researcher(
             missing.append(key_data)
     if missing and used < limit:
         await dispatch(watch, {"keys": missing})
+
+    if plan.news_query and "search_web" in reads:
+        news = ("recent-news", "search_web", None)
+        need_news = attempts(notes).get(news) != "ok"
+        subjects = [
+            (step.asset, "crypto_profile" in step.tool_names) for step in plan.steps if step.asset
+        ]
+        if not subjects:
+            subjects = [(None, any("crypto_profile" in s.tool_names for s in plan.steps))]
+        for asset, crypto in subjects:
+            if used >= limit - int(need_news):
+                break
+            key = ("background", "search_web", asset)
+            if key in attempts(notes) or any(
+                n.requested_asset == asset
+                and n.metadata.get("field") in ("description", "summary")
+                and n.claim.strip()
+                for n in notes
+            ):
+                continue
+            focus = (
+                "official project network token utility"
+                if crypto
+                else "company products services revenue business overview"
+            )
+            query = asset if asset and len(subjects) > 1 else plan.news_query
+            await dispatch(key, {"query": f"{query[:420]} {focus}"})
+        if need_news and used < limit:
+            await dispatch(news, {"query": plan.news_query, "news": True})
+        if state.get("deep"):
+            for step_id, focus in [
+                ("primary", "official filings investor relations or project documentation"),
+                ("events", "upcoming announced dates earnings launches or network upgrades"),
+            ]:
+                key = (step_id, "search_web", None)
+                if used < limit and key not in attempts(notes):
+                    await dispatch(key, {"query": f"{plan.news_query[:420]} {focus}"})
 
     latest = attempts(notes)
     for step in plan.steps:

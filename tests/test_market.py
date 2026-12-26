@@ -249,3 +249,36 @@ async def test_invalid_requests_never_reach_providers(
     ]:
         assert (await call(server, name, **args))["error"]["code"] == "invalid_input"
     provider.assert_not_called()
+
+
+async def test_news_dates_are_provider_supplied(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ddgs = Mock()
+    monkeypatch.setattr("ddgs.DDGS", ddgs)
+    item = {"title": "Launch", "url": "https://example.org/news", "body": "A new launch"}
+    ddgs.return_value.news.return_value = [
+        item | {"date": 1767225600},
+        item | {"date": "yesterday"},
+    ]
+    result = await call(market.create_server(settings), "search_web", query="launch", news=True)
+    dated, unknown = result["data"]["results"]
+    assert dated["published_at"] == "2026-01-01T00:00:00+00:00"
+    assert "published_at" not in unknown
+    settings.tavily_api_key = "test-only"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        payload = json.loads(request.content)
+        assert payload["topic"] == "news" and payload["time_range"] == "month"
+        return httpx.Response(
+            200,
+            json={
+                "results": [
+                    item | {"content": "Launch", "published_date": "Thu, 01 Jan 2026 00:00:00 GMT"}
+                ]
+            },
+        )
+
+    server = market.create_server(settings, httpx.MockTransport(handler))
+    result = await call(server, "search_web", query="launch", news=True)
+    assert result["data"]["results"][0]["published_at"] == dated["published_at"]

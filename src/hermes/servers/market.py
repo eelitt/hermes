@@ -3,6 +3,7 @@
 import math
 import re
 from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from functools import wraps
 from threading import Lock
 from time import monotonic
@@ -16,6 +17,26 @@ from hermes.domain.models import error
 COIN_ID = re.compile(r"[a-z0-9-]{1,80}")
 SYMBOL = re.compile(r"[A-Z][A-Z0-9.-]{0,9}")
 READ = {"readOnlyHint": True, "destructiveHint": False}
+
+
+def _publication(value: object) -> str | None:
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        try:
+            return datetime.fromtimestamp(value, UTC).isoformat()
+        except (OverflowError, OSError, ValueError):
+            return None
+    if not isinstance(value, str):
+        return None
+    try:
+        try:
+            stamp = datetime.fromisoformat(value)
+        except ValueError:
+            stamp = parsedate_to_datetime(value)
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=UTC)
+        return stamp.astimezone(UTC).isoformat()
+    except (ValueError, OverflowError, TypeError):
+        return None
 
 
 class ProviderError(Exception):
@@ -83,14 +104,18 @@ class MarketClient:
             _, data, as_of = self.cache[url]
             return data, as_of
 
-    def search(self, query: str, limit: int) -> dict:
+    def search(self, query: str, limit: int, news: bool = False) -> dict:
         if key := self.settings.tavily_api_key:
             provider = "tavily"
             payload = self.request(
                 "POST",
                 httpx.URL("https://api.tavily.com/search"),
                 headers={"Authorization": f"Bearer {key}"},
-                json={"query": query, "max_results": limit},
+                json={
+                    "query": query,
+                    "max_results": limit,
+                    **({"topic": "news", "time_range": "month"} if news else {}),
+                },
             )
             rows = _rows(payload.get("results"))
             url_key, snippet_key = "url", "content"
@@ -100,19 +125,28 @@ class MarketClient:
 
             provider = "ddgs"
             try:
-                results = DDGS().text(query, backend="duckduckgo", max_results=limit)
+                results = (
+                    DDGS().news(query, backend="duckduckgo", timelimit="m", max_results=limit)
+                    if news
+                    else DDGS().text(query, backend="duckduckgo", max_results=limit)
+                )
             except RatelimitException as exc:
                 raise ProviderError("rate_limited") from exc
             except Exception as exc:
                 raise ProviderError from exc
             rows = _rows(results)
-            url_key, snippet_key = "href", "body"
+            url_key, snippet_key = ("url" if news else "href"), "body"
         return {
             "provider": provider,
             "results": [
                 {
                     "title": _text(row.get("title")),
                     "url": url,
+                    **(
+                        {"published_at": date}
+                        if (date := _publication(row.get("published_date") or row.get("date")))
+                        else {}
+                    ),
                     "snippet": (_text(row.get(snippet_key)) or "")[:500],
                 }
                 for row in rows
@@ -173,9 +207,9 @@ def create_server(settings: Settings, transport: httpx.BaseTransport | None = No
 
     @mcp.tool(annotations=READ)
     @_read
-    def search_web(query: str, max_results: int = 5) -> dict:
+    def search_web(query: str, max_results: int = 5, news: bool = False) -> dict:
         """Find web sources using Tavily or DuckDuckGo."""
-        return client.search(query, min(8, max(1, max_results)))
+        return client.search(query, min(8, max(1, max_results)), news)
 
     @mcp.tool(annotations=READ)
     @_read
