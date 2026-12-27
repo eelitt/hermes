@@ -1361,3 +1361,223 @@ async def test_price_only_named_asset_skips_news(settings: Settings) -> None:
         "crypto_quote",
         "crypto_profile",
     ]
+
+
+async def test_research_profile_without_price_stays_complete(settings: Settings) -> None:
+    settings.max_research_rounds = 1
+    reads = Reads(
+        crypto_quote=[COIN | {"price_usd": 0}],
+        crypto_profile=[COIN | {"description": "Network"}],
+        search_web=[{"results": []}] * 4,
+    )
+    summary = "Bitcoin has a usable profile snapshot."
+    model = FakeChatModel(
+        [plan(BTC, topics=["risk"], save_requested=True), reply(summary=summary, briefs=[PROSE])]
+    )
+    analysis = (await reads.run(settings, model))["analysis"]
+    assert analysis.research_quality == "complete"
+    assert analysis.summary == summary
+    assert any("no verified price" in text for text in analysis.limitations)
+    assert not analysis.candidates
+    assert [action.tool_name for action in analysis.actions] == ["export_markdown"]
+
+
+async def test_price_only_without_verified_price_stays_partial(settings: Settings) -> None:
+    reads = Reads(
+        crypto_quote=[COIN | {"price_usd": 0}],
+        crypto_profile=[COIN | {"description": "Network"}],
+    )
+    analysis = (await reads.run(settings, FakeChatModel([plan(BTC), draft(PROSE)])))["analysis"]
+    assert analysis.research_quality == "partial"
+    assert "No verified price for bitcoin." in analysis.quality_reasons
+    assert [action.tool_name for action in analysis.actions] == ["export_markdown"]
+
+
+async def test_named_asset_without_market_data_stays_partial(settings: Settings) -> None:
+    settings.max_research_rounds = 1
+    reads = Reads(
+        crypto_quote=[COIN | {"price_usd": 42}, {"coin_id": "ethereum", "symbol": "ETH"}],
+        crypto_profile=[COIN | {"description": "Network"}, {"coin_id": "ethereum"}],
+        search_web=[{"results": []}] * 6,
+    )
+    model = FakeChatModel([plan(BTC, ETH, topics=["risk"]), draft(PROSE)])
+    analysis = (await reads.run(settings, model))["analysis"]
+    assert analysis.research_quality == "partial"
+    assert "No usable market data for ethereum." in analysis.quality_reasons
+
+
+async def test_listing_uses_planned_excerpt_outside_analyst_window(settings: Settings) -> None:
+    from typing import cast
+
+    from hermes.graph.nodes.analyst import check
+    from hermes.graph.nodes.evidence import project
+    from hermes.graph.state import Draft, Plan, State
+
+    stock = dict(symbol="NVDA", name="Nvidia Corp", short_name="Nvidia", price=2)
+    notes = project(("list", "watchlist_list", None), {}, dict(ok=True, data=EMPTY))
+    for tool in EQUITY:
+        notes.extend(project(("nv", tool, "NVDA"), {"symbol": "NVDA"}, dict(ok=True, data=stock)))
+    for i in range(8):
+        notes.extend(
+            project(
+                (f"fill{i}", "search_web", None),
+                {"query": f"filler {i}"},
+                dict(
+                    ok=True,
+                    data=dict(results=[dict(url=f"https://example.org/{i}", snippet="Fill.")]),
+                ),
+            )
+        )
+    notes.extend(
+        project(
+            ("issuer", "search_web", None),
+            {"query": "Nvidia listing"},
+            dict(
+                ok=True,
+                data=dict(
+                    results=[
+                        dict(url="https://example.org/listing", snippet="Nvidia Corp NASDAQ: NVDA")
+                    ]
+                ),
+            ),
+        )
+    )
+    plan_ = Plan.model_validate(
+        dict(
+            in_scope=True,
+            intent="research",
+            topics=["context"],
+            verify_identity=True,
+            save_requested=True,
+            news_query="Nvidia",
+            steps=[
+                WATCH,
+                STOCK,
+                {"id": "issuer", "objective": "listing", "tool_names": ["search_web"]},
+            ],
+        )
+    )
+    analysis, demotions = check(
+        cast(
+            State,
+            dict(
+                plan=plan_,
+                notes=notes,
+                goal="Quote Nvidia",
+                reads_used=0,
+                research_turns_used=0,
+                research_rounds=1,
+            ),
+        ),
+        Draft.model_validate(
+            dict(summary="Nvidia is listed.", briefs=[PROSE | {"source": "yahoo:NVDA"}])
+        ),
+        settings,
+        "list",
+    )
+    assert analysis.briefs[0].identity_checked
+    assert analysis.candidates and not demotions
+
+
+async def test_unverified_listing_demotion_is_not_identity_conflict(settings: Settings) -> None:
+    from typing import cast
+
+    from hermes.graph.nodes.analyst import check
+    from hermes.graph.nodes.evidence import project
+    from hermes.graph.state import Draft, Plan, State
+
+    stock = dict(symbol="NVDA", name="Nvidia Corp", short_name="Nvidia", price=2)
+    notes = project(("list", "watchlist_list", None), {}, dict(ok=True, data=EMPTY))
+    for tool in EQUITY:
+        notes.extend(project(("nv", tool, "NVDA"), {"symbol": "NVDA"}, dict(ok=True, data=stock)))
+    notes.extend(
+        project(
+            ("issuer", "search_web", None),
+            {"query": "Nvidia listing"},
+            dict(
+                ok=True,
+                data=dict(results=[dict(url="https://example.org/other", snippet="Unrelated.")]),
+            ),
+        )
+    )
+    plan_ = Plan.model_validate(
+        dict(
+            in_scope=True,
+            intent="price",
+            verify_identity=True,
+            save_requested=True,
+            steps=[
+                WATCH,
+                STOCK,
+                {"id": "issuer", "objective": "listing", "tool_names": ["search_web"]},
+            ],
+        )
+    )
+    analysis, demotions = check(
+        cast(
+            State,
+            dict(
+                plan=plan_,
+                notes=notes,
+                goal="Quote Nvidia",
+                reads_used=0,
+                research_turns_used=0,
+                research_rounds=1,
+            ),
+        ),
+        Draft.model_validate(
+            dict(summary="Nvidia quote.", briefs=[PROSE | {"source": "yahoo:NVDA"}])
+        ),
+        settings,
+        "list",
+    )
+    assert not analysis.briefs[0].identity_checked and not analysis.candidates
+    assert demotions == {"yahoo:NVDA": "unverified_listing"}
+
+
+async def test_discovery_findings_fill_missing_topic_before_retry(settings: Settings) -> None:
+    from typing import cast
+
+    from hermes.graph.nodes.analyst import check
+    from hermes.graph.nodes.evidence import project
+    from hermes.graph.state import Draft, Plan, State
+
+    settings.max_research_rounds = 2
+    notes = project(("list", "watchlist_list", None), {}, dict(ok=True, data=EMPTY))
+    notes.extend(
+        project(
+            ("find", "crypto_search", None),
+            {"query": "bitcoin"},
+            dict(ok=True, data=dict(matches=[COIN])),
+        )
+    )
+    plan_ = Plan.model_validate(
+        dict(
+            in_scope=True,
+            intent="discovery",
+            topics=["context"],
+            news_query="bitcoin",
+            steps=[
+                WATCH,
+                {"id": "find", "objective": "Find", "tool_names": ["crypto_search"]},
+            ],
+        )
+    )
+    analysis, _ = check(
+        cast(
+            State,
+            dict(
+                plan=plan_,
+                notes=notes,
+                goal="Find bitcoin",
+                reads_used=2,
+                research_turns_used=1,
+                research_rounds=1,
+            ),
+        ),
+        Draft(summary="Bitcoin matches the search.", briefs=[]),
+        settings,
+        "find",
+    )
+    assert any(f.topic == "context" for f in analysis.findings)
+    assert not analysis.needs_more_research

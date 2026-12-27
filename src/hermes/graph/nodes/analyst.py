@@ -25,6 +25,7 @@ from hermes.graph.state import (
     Draft,
     DraftWithNote,
     Finding,
+    PlanStep,
     ProposedAction,
     ResearchNote,
     SnapshotFact,
@@ -342,11 +343,25 @@ def _market(notes: list[ResearchNote]) -> bool:
     )
 
 
+def _brief_snapshot(brief: AssetBrief) -> bool:
+    return bool(brief.facts or (brief.what_it_is.strip() and brief.what_it_is != "unknown"))
+
+
 def _snapshot(notes: list[ResearchNote], briefs: list[AssetBrief]) -> bool:
-    return _market(notes) or any(
-        brief.facts or (brief.what_it_is.strip() and brief.what_it_is != "unknown")
-        for brief in briefs
-    )
+    return _market(notes) or any(_brief_snapshot(brief) for brief in briefs)
+
+
+def _listing_sources(notes: list[ResearchNote]) -> set[str]:
+    return {
+        n.source
+        for n in notes
+        if n.tool == "search_web" and n.source.startswith(("https://", "http://"))
+    }
+
+
+def _step_source(step: PlanStep) -> str:
+    crypto = "crypto_quote" in step.tool_names
+    return ("coingecko:" if crypto else "yahoo:") + (step.asset or "")
 
 
 def _failure(state: State) -> Analysis | None:
@@ -441,7 +456,7 @@ def check(
     actions: list[ProposedAction] = []
     demotions = {}
     assets = identities(notes)
-    articles = _evidence(notes)[1] if plan.verify_identity else {}
+    listing_sources = _listing_sources(notes) if plan.verify_identity else set()
     order = dict.fromkeys([b.source for b in draft.briefs if b.source in assets] + list(assets))
     for source in order:
         identity = assets[source]
@@ -472,7 +487,7 @@ def check(
             n.requested_asset == identifier and n.code == "identity_conflict" for n in notes
         )
         unverified = plan.verify_identity and not quality.listing(
-            notes, symbol, identity.get("name", ""), articles
+            notes, symbol, identity.get("name", ""), listing_sources
         )
         covered, row = membership(notes, kind, symbol) if "symbol" in identity else (False, None)
         if not covered:
@@ -503,8 +518,11 @@ def check(
         for option in options:
             if option.disposition != "watch":
                 continue
-            if unverified or conflict:
+            if conflict:
                 demotions[source] = "identity_conflict"
+                break
+            if unverified:
+                demotions[source] = "unverified_listing"
                 break
             if not plan.save_requested:
                 demotions[source] = "missing_save_intent"
@@ -577,7 +595,6 @@ def check(
             )
     actions.append(export_action(run_id, len(actions), draft.export_title))
     findings, articles, limitations = _findings(state, draft, briefs)
-    missing_topic = any(not any(f.topic == t for f in findings) for t in plan.topics)
     snapshot = _snapshot(notes, briefs)
     identity_unresolved = bool(
         (plan.verify_identity and (not briefs or any(not b.identity_checked for b in briefs)))
@@ -610,15 +627,19 @@ def check(
     if expects_market and not _market(notes):
         reasons.append("No usable market data")
         limitations.append("No usable market data")
-    if plan.intent == "price" or plan.topics:
+    if expects_market:
         for step in plan.steps:
             if not step.asset:
                 continue
-            crypto = "crypto_quote" in step.tool_names
-            if not quality.priced(
-                [n for n in notes if n.requested_asset == step.asset],
-                "crypto_quote" if crypto else "equity_quote",
-                "price_usd" if crypto else "price",
+            source = _step_source(step)
+            asset_notes = [n for n in notes if n.requested_asset == step.asset]
+            brief = next((b for b in briefs if b.source == source), None)
+            if not _market(asset_notes) and not (brief and _brief_snapshot(brief)):
+                reasons.append(f"No usable market data for {step.asset}.")
+            elif plan.intent == "price" and not quality.priced(
+                asset_notes,
+                "crypto_quote" if "crypto_quote" in step.tool_names else "equity_quote",
+                "price_usd" if "crypto_quote" in step.tool_names else "price",
             ):
                 reasons.append(f"No verified price for {step.asset}.")
     if identity_unresolved and not snapshot:
@@ -647,6 +668,7 @@ def check(
                         basis="reported",
                     )
                 )
+    missing_topic = any(not any(f.topic == t for f in findings) for t in plan.topics)
     if (
         plan.intent == "discovery"
         and plan.save_requested
