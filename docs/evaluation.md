@@ -138,6 +138,17 @@ Verify every scenario offline with two scripted providers, incorrect attribution
 
 Put the fake chat model in `tests/fakes.py`. It should accept a list of scripted AI messages, including tool calls, and record how many times it was invoked. Prefer that local double over a framework fake when the framework fake fights structured output. The test owns the script.
 
+## Graph test files
+
+| Files | Responsibility |
+| --- | --- |
+| `tests/conftest.py` | Graph `settings` fixture: temporary working directory, eight tool calls, two research rounds |
+| `tests/graph_helpers.py` | Shared graph constants, `Reads`, `plan`, `draft` and Tesla fixtures |
+| `tests/test_planner.py` | Direct planner repairs and rejections |
+| `tests/test_analyst.py` | Direct analyst checker cases |
+| `tests/test_identity.py` | Company-name, listing and identity graph runs |
+| `tests/test_graph.py` | Remaining graph routing, budget, evidence and research-quality cases |
+
 ## What success is not
 
 A fluent paragraph with an invented price is a failed run if the trace lacks the required tool. The harness treats tool evidence and schema-valid artifacts as the definition of success.
