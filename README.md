@@ -1,4 +1,3 @@
-
 # Hermes
 
 **A local-first AI research agent for cryptocurrencies and public equities.**
@@ -59,37 +58,41 @@ Hermes does **not** execute trades, connect to exchanges, or manage portfolios. 
 ### Operator interface
 
 Hermes is a local-first, single-user application. Use **Researcher** for plain-language results and approvals or **Developer** for traces, costs and evaluations. Both views share your runs, permissions and approval decisions.
-
-![Hermes run detail](https://github.com/user-attachments/assets/c57e2b8c-2777-4fb9-847a-a266f833a539)
+<img width="1903" height="916" alt="hermes-prompt" src="https://github.com/user-attachments/assets/b24d4a72-5a37-436e-8e28-d35b9da94470" />
 
 ### Research execution
 
 The individual agent stages and their progress are observable rather than hidden behind a single opaque agent call.
 
-![Hermes planning](https://github.com/user-attachments/assets/45d6930b-a7a8-4199-9461-07e73aa751dd)
-![Hermes research](https://github.com/user-attachments/assets/def83ae5-b06a-4ad6-9dfd-1b9556526055)
+<img width="1883" height="888" alt="hermes-research" src="https://github.com/user-attachments/assets/733e030a-df32-4a91-9d24-89d895db392c" />
 
-### Inspecting the analysis
+### Failed research run
 
-Research results distinguish sourced information, analysis, risks, and outstanding data gaps.
+A failed run still shows the steps, failed lookups, tokens, and cost.
 
-![Hermes analysis](https://github.com/user-attachments/assets/a28b4606-f15e-4d95-8f52-9eef2a5f0ab7)
+<img width="1870" height="905" alt="hermes-observability" src="https://github.com/user-attachments/assets/410e3657-ec8f-428d-9453-8a049251b58a" />
 
 ### Human-in-the-loop execution
 
 The Actor proposes persistent actions and pauses for explicit user approval. Watchlist updates, note saves, and Markdown exports are separate actions.
 
-![Hermes approval](https://github.com/user-attachments/assets/85a8a73d-086a-4d93-a6dd-b808c4166bf7)
+<img width="1890" height="791" alt="hermes-human-loop" src="https://github.com/user-attachments/assets/c4d222ef-5d92-43b7-9739-1477fdfda4d7" />
 
-![Hermes approval detail](https://github.com/user-attachments/assets/dfb3d1e5-3e63-4f05-a00a-c477526f2f4a)
-
-![Hermes approval review](https://github.com/user-attachments/assets/df68c40b-57a0-4c07-95bf-e3cfecc58502)
 
 ### Research runs and results
 
 The local operator interface provides visibility into research execution, results, and generated artifacts.
 
-![Hermes completed research run](https://github.com/user-attachments/assets/d0d2da8c-3072-4b3a-a160-14442e1ec397)
+<img width="1890" height="914" alt="hermes-result" src="https://github.com/user-attachments/assets/148785f0-a3c4-4b4f-b304-e0e08a72b693" />
+<img width="1890" height="879" alt="hermes-result-1" src="https://github.com/user-attachments/assets/3f0287b9-11ca-43e5-be2e-0fa188d36f2f" />
+
+### Observability
+
+<img width="1858" height="908" alt="hermes-ops" src="https://github.com/user-attachments/assets/477e055d-3fc9-495b-9686-4f9899ed436f" />
+<img width="1899" height="919" alt="hermes-ops_2" src="https://github.com/user-attachments/assets/0e7039de-c3c0-461c-8655-206b6921b85f" />
+
+### Eval
+<img width="1866" height="902" alt="hermes-eval" src="https://github.com/user-attachments/assets/59f36b04-f6f8-4861-9bab-3ae1cae50653" />
 
 ---
 
