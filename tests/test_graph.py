@@ -1,6 +1,7 @@
 import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import cast
 
 import httpx
 import pytest
@@ -13,8 +14,10 @@ from langchain_core.tools import StructuredTool
 
 from hermes.config import Settings, load_settings
 from hermes.graph.builder import build_graph
+from hermes.graph.nodes.planner import planner
 from hermes.graph.render import render_export
 from hermes.graph.routing import CRYPTO, EQUITY, attempts, outstanding
+from hermes.graph.state import State
 from hermes.mcp_runtime import READ_TOOLS, WRITE_TOOLS
 from hermes.servers import local, market
 
@@ -398,9 +401,7 @@ async def test_ambiguous_step_and_receipt_limits(settings: Settings) -> None:
 async def test_missing_watch_risks_requires_schema_correction(settings: Settings) -> None:
     reads = Reads(crypto_quote=[COIN | {"price_usd": 42}], crypto_profile=[COIN])
     incomplete = {k: v for k, v in PROSE.items() if k != "risks"}
-    model = FakeChatModel(
-        [plan(BTC, save_requested=True), draft(incomplete), draft(PROSE)]
-    )
+    model = FakeChatModel([plan(BTC, save_requested=True), draft(incomplete), draft(PROSE)])
     state = await reads.run(settings, model)
     assert len(model.calls) == 3 and "risks" in str(model.calls[-1][-1].content)
     assert state["analysis"].actions[0].arguments["risks"] == PROSE["risks"]
@@ -584,18 +585,14 @@ async def test_wrong_equity_symbol_is_not_substituted(settings: Settings) -> Non
 
 async def test_price_only_and_news_retry(settings: Settings) -> None:
     reads = Reads(crypto_quote=[COIN | {"price_usd": 43}], crypto_profile=[COIN])
-    await reads.run(
-        settings, FakeChatModel([plan(BTC, topics=[]), draft(PROSE)])
-    )
+    await reads.run(settings, FakeChatModel([plan(BTC, topics=[]), draft(PROSE)]))
     assert all(name != "search_web" for name, _ in reads.calls)
     reads = Reads(
         crypto_quote=[COIN | {"price_usd": 43}],
         crypto_profile=[COIN],
         search_web=[FAILED] * 4 + [{"results": []}] * 2,
     )
-    model = FakeChatModel(
-        [plan(BTC, topics=["news"]), draft(PROSE), draft(PROSE)]
-    )
+    model = FakeChatModel([plan(BTC, topics=["news"]), draft(PROSE), draft(PROSE)])
     state = await reads.run(settings, model)
     assert state["research_rounds"] == 2
     assert [name for name, _ in reads.calls].count("search_web") == 5
@@ -798,6 +795,30 @@ async def test_deep_cases_dates_sources_and_summary_correction(settings: Setting
     assert names.index("crypto_profile") < names.index("search_web")
 
 
+async def test_workflow_summary_keeps_sourced_analysis(settings: Settings) -> None:
+    reads = Reads(
+        crypto_quote=[COIN | {"price_usd": 43}],
+        crypto_profile=[COIN | {"description": "Network"}],
+        search_web=[{"results": []}] * 4,
+    )
+    leak = "Bitcoin is a network. Passed as no explicit watchlist intent."
+    model = FakeChatModel(
+        [
+            plan(BTC, topics=["risk"]),
+            reply(summary=leak, briefs=[PROSE]),
+            reply(summary=leak, briefs=[PROSE]),
+        ]
+    )
+    graph = build_graph(
+        [reads.tool(n) for n in READ_TOOLS | WRITE_TOOLS], model=model, settings=settings
+    )
+    state = await graph.ainvoke({"goal": "Research Bitcoin"}, CONFIG)
+    assert "error" not in state
+    assert state["analysis"].summary == "Bitcoin is a network."
+    assert "watchlist intent" not in state["analysis"].summary.casefold()
+    assert state["analysis"].briefs
+
+
 async def test_standard_research_omits_case_and_event_findings(settings: Settings) -> None:
     url = "https://www.sec.gov/example"
     reads = Reads(
@@ -925,14 +946,128 @@ async def test_deep_reformulates_after_both_providers_miss(settings: Settings):
 
 
 @pytest.mark.parametrize("intent", [None, "price", "discovery", "research"])
-async def test_empty_research_plan_rejected(settings: Settings, intent: str | None):
+async def test_empty_research_plan_recovers_goal_subject(settings: Settings, intent: str | None):
     bad = reply(in_scope=True, intent=intent, steps=[WATCH, ISSUER], topics=[], news_query=None)
-    reads = Reads()
-    graph = build_graph(
-        [reads.tool(n) for n in READ_TOOLS], model=FakeChatModel([bad, bad]), settings=settings
+    model = FakeChatModel([bad])
+    update = await planner(cast(State, {"goal": RESEARCH}), model, list(READ_TOOLS))
+    plan_ = update["plan"]
+    assert "error" not in update and plan_.company_query.casefold() == "spacex"
+    assert plan_.news_query.casefold() == "spacex" and plan_.verify_identity
+    assert not any(step.asset for step in plan_.steps)
+    assert {"equity_search", "search_web"} <= {n for step in plan_.steps for n in step.tool_names}
+
+
+async def test_tesla_goal_recovers_company_name_without_guessing_ticker(settings: Settings):
+    omitted = reply(in_scope=True, intent="research", steps=[WATCH], topics=[], news_query=None)
+    guessed = reply(
+        in_scope=True, intent="research", steps=[WATCH], topics=["risk"], news_query="TSLA"
     )
-    state = await graph.ainvoke({"goal": RESEARCH}, CONFIG)
-    assert state["error"] and not reads.calls and not state["actions"]
+    for script in (omitted, guessed):
+        update = await planner(
+            cast(State, {"goal": "research tesla. risks and catalysts."}),
+            FakeChatModel([script]),
+            list(READ_TOOLS),
+        )
+        plan_ = update["plan"]
+        assert "error" not in update and plan_.company_query.casefold() == "tesla"
+        assert plan_.news_query.casefold() == "tesla"
+        assert not any(step.asset and step.asset.upper() == "TSLA" for step in plan_.steps)
+
+
+async def test_rewritten_company_query_uses_goal_subject(settings: Settings):
+    rewritten = reply(
+        in_scope=True,
+        intent="research",
+        steps=[WATCH],
+        topics=["risk"],
+        company_query="Tesla Inc",
+        news_query="Tesla Inc",
+    )
+    update = await planner(
+        cast(State, {"goal": "research tesla. risks and catalysts."}),
+        FakeChatModel([rewritten]),
+        list(READ_TOOLS),
+    )
+    plan_ = update["plan"]
+    assert "error" not in update and plan_.company_query.casefold() == "tesla"
+    assert plan_.news_query.casefold() == "tesla"
+    assert not any(step.asset and step.asset.upper() == "TSLA" for step in plan_.steps)
+
+
+async def test_empty_in_scope_plan_inserts_watchlist(settings: Settings):
+    empty = reply(
+        in_scope=True,
+        intent="research",
+        steps=[],
+        topics=["risk"],
+        company_query="tesla",
+        news_query="tesla",
+    )
+    update = await planner(
+        cast(State, {"goal": "research tesla"}), FakeChatModel([empty]), list(READ_TOOLS)
+    )
+    plan_ = update["plan"]
+    assert "error" not in update
+    assert sum("watchlist_list" in step.tool_names for step in plan_.steps) == 1
+
+
+async def test_price_goal_recovers_company_name(settings: Settings):
+    omitted = reply(in_scope=True, intent="price", steps=[WATCH], topics=[], news_query=None)
+    update = await planner(
+        cast(State, {"goal": "What is Tesla's share price?"}),
+        FakeChatModel([omitted]),
+        list(READ_TOOLS),
+    )
+    plan_ = update["plan"]
+    assert "error" not in update and plan_.intent == "price"
+    assert plan_.company_query and "tesla" in plan_.company_query.casefold()
+    assert not any(step.asset and step.asset.upper() == "TSLA" for step in plan_.steps)
+    assert {"equity_search", "search_web"} <= {n for step in plan_.steps for n in step.tool_names}
+
+
+async def test_copied_research_query_is_repaired(settings: Settings):
+    copied = reply(
+        in_scope=True,
+        intent="research",
+        steps=[WATCH],
+        topics=["risk"],
+        news_query="research tesla",
+        company_query="research tesla",
+    )
+    update = await planner(
+        cast(State, {"goal": "research tesla. risks and catalysts."}),
+        FakeChatModel([copied]),
+        list(READ_TOOLS),
+    )
+    plan_ = update["plan"]
+    assert "error" not in update and plan_.company_query.casefold() == "tesla"
+    assert plan_.news_query.casefold() == "tesla"
+
+
+async def test_private_query_still_rejected(settings: Settings):
+    private = reply(
+        in_scope=True,
+        intent="research",
+        steps=[WATCH],
+        topics=["risk"],
+        news_query="my tesla",
+        company_query="tesla",
+    )
+    update = await planner(
+        cast(State, {"goal": "research tesla. risks and catalysts."}),
+        FakeChatModel([private, private]),
+        list(READ_TOOLS),
+    )
+    assert update["error"] == "Invalid Plan: query"
+
+
+async def test_research_plan_without_public_subject_rejected(settings: Settings):
+    bad = reply(in_scope=True, intent="research", steps=[WATCH, ISSUER], topics=[], news_query=None)
+    model = FakeChatModel([bad, bad])
+    update = await planner(
+        cast(State, {"goal": "research risks and catalysts."}), model, list(READ_TOOLS)
+    )
+    assert update["error"] == "Invalid Plan: news_query"
 
 
 @pytest.mark.parametrize("watch_steps", [[], [WATCH, WATCH | {"id": "again"}]])
@@ -980,14 +1115,7 @@ async def test_failed_company_research_never_reaches_actor(settings: Settings):
     bad = reply(
         in_scope=True, steps=[WATCH, ISSUER], topics=[], news_query=None, verify_identity=False
     )
-    model = FakeChatModel(
-        [
-            bad,
-            plan(ISSUER, topics=["context"], news_query="SpaceX"),
-            *[batch(("search_web", {"query": f"SpaceX {i}"})) for i in range(10)],
-            reply(summary=UNSUPPORTED, briefs=[]),
-        ]
-    )
+    model = FakeChatModel([bad, batch(("search_web", {"query": "SpaceX listing"}))])
     result = await run(
         settings,
         "synthetic",
@@ -1001,7 +1129,7 @@ async def test_failed_company_research_never_reaches_actor(settings: Settings):
     assert result["quality_reasons"] == result["analysis"]["quality_reasons"]
     assert not result["actions"] and not result["analysis"]["actions"] and not result["pending"]
     assert not result["artifact_path"] and "actor" not in [n["name"] for n in result["nodes"]]
-    assert len(model.calls) == 3 and result["reads_used"] == 8
+    assert len(model.calls) == 2 and result["reads_used"] == 8
     assert [s["status"] for s in result["plan"]["steps"]] == ["done", "failed", "failed"]
     assert [s["provider"] for s in result["spans"] if s["kind"] == "tool"] == [
         "watchlist_list",
@@ -1581,3 +1709,274 @@ async def test_discovery_findings_fill_missing_topic_before_retry(settings: Sett
     )
     assert any(f.topic == "context" for f in analysis.findings)
     assert not analysis.needs_more_research
+
+
+TESLA_GOAL = "research tesla. risks and catalysts."
+TESLA_MATCHES = [
+    dict(symbol="TSLA", name="Tesla, Inc.", exchange="NMS"),
+    dict(symbol="TSLA.TO", name="Tesla, Inc.", exchange="TOR", short_name="TESLA CDR (CAD HEDGED)"),
+]
+TESLA_STEP = {
+    "id": "tesla-research",
+    "objective": "research risks and catalysts",
+    "tool_names": ["equity_search"],
+}
+TESLA_PROSE = {
+    "source": "yahoo:TSLA",
+    "what_it_is": "unknown",
+    "disposition": "pass",
+    "flip_if": "Unknown.",
+    "confidence": "low",
+    "confidence_basis": "Quote, profile and snapshot.",
+    "thesis": None,
+    "risks": [],
+    "entry_criteria": None,
+}
+
+
+def tesla_reads(*, listing: dict | None, news: bool = True) -> Reads:
+    from fakes import synthetic_news
+
+    searches: list[dict] = [listing] if listing else [{"results": []}, {"results": []}]
+    if news:
+        searches.append(synthetic_news())
+    return Reads(
+        equity_search=[dict(matches=TESLA_MATCHES)],
+        equity_quote=[dict(symbol="TSLA", price=393.52, currency="USD")],
+        equity_profile=[dict(symbol="TSLA", summary="Electric vehicles and energy storage.")],
+        equity_snapshot=[
+            dict(symbol="TSLA", short_name="Tesla, Inc.", market_cap=1_000_000, currency="USD")
+        ],
+        search_web=searches,
+    )
+
+
+async def test_tesla_cross_listing_fetches_named_profile(settings: Settings):
+    from fakes import research_findings
+
+    listing = {
+        "results": [
+            dict(
+                url="https://example.org/listing",
+                title="Tesla, Inc. (TSLA) Nasdaq",
+                snippet="Tesla, Inc. NASDAQ: TSLA",
+            )
+        ]
+    }
+    reads = tesla_reads(listing=listing)
+    model = FakeChatModel(
+        [
+            plan(TESLA_STEP, ISSUER, topics=["risk"], company_query="tesla"),
+            draft(TESLA_PROSE, findings=research_findings(["yahoo:TSLA"])),
+        ]
+    )
+    graph = build_graph(
+        [reads.tool(n) for n in READ_TOOLS | WRITE_TOOLS], model=model, settings=settings
+    )
+    state = await graph.ainvoke({"goal": TESLA_GOAL}, CONFIG)
+    listing_queries = [args["query"] for name, args in reads.calls if name == "search_web"]
+    assert listing_queries[0] == "tesla TSLA Nasdaq"
+    assert state["plan"].steps[1].asset == "TSLA"
+    market = [name for name, _ in reads.calls if name in EQUITY]
+    news_at = next(i for i, (name, args) in enumerate(reads.calls) if args.get("news"))
+    assert market == list(EQUITY)
+    assert all(args["symbol"] == "TSLA" for name, args in reads.calls if name in EQUITY)
+    assert all(
+        reads.calls.index((name, args)) < news_at for name, args in reads.calls if name in EQUITY
+    )
+    brief = state["analysis"].briefs[0]
+    assert brief.name == "Tesla, Inc."
+    assert brief.what_it_is.startswith("Electric vehicles")
+    assert brief.identity_checked
+    assert {fact.field for fact in brief.facts} >= {"price", "currency", "market_cap"}
+    body = render_export("Tesla", TESLA_GOAL, state["analysis"], [])
+    assert "Electric vehicles" in body and "market_cap" in body and "price:" in body
+
+
+async def test_ambiguous_tickers_without_listing_winner_stay_unquoted(settings: Settings):
+    settings.max_research_rounds = 1
+    reads = Reads(
+        equity_search=[
+            dict(matches=[dict(symbol=s, name="Orbit Inc", exchange="NMS") for s in ["ONE", "TWO"]])
+        ],
+        search_web=[{"results": []}] * 6,
+    )
+    model = FakeChatModel(
+        [
+            plan(ISSUER, topics=["risk"], company_query="Orbit"),
+            batch(),
+        ]
+    )
+    graph = build_graph(
+        [reads.tool(n) for n in READ_TOOLS | WRITE_TOOLS], model=model, settings=settings
+    )
+    state = await graph.ainvoke({"goal": "research Orbit stock"}, CONFIG)
+    assert not any(name in EQUITY for name, _ in reads.calls)
+    assert not state["analysis"].briefs
+    assert state["analysis"].research_quality in {"partial", "insufficient_evidence"}
+    assert [a.tool_name for a in state["analysis"].actions] in ([], ["export_markdown"])
+
+
+async def test_foreign_same_issuer_listings_stay_unquoted(settings: Settings):
+    settings.max_research_rounds = 1
+    reads = Reads(
+        equity_search=[
+            dict(
+                matches=[
+                    dict(symbol="FOO.L", name="Foo Inc", exchange="LSE"),
+                    dict(symbol="FOO.TO", name="Foo Inc", exchange="TOR"),
+                ]
+            )
+        ],
+        search_web=[{"results": []}] * 6,
+    )
+    model = FakeChatModel(
+        [
+            plan(ISSUER, topics=["risk"], company_query="foo"),
+            batch(),
+        ]
+    )
+    graph = build_graph(
+        [reads.tool(n) for n in READ_TOOLS | WRITE_TOOLS], model=model, settings=settings
+    )
+    state = await graph.ainvoke({"goal": "research foo stock"}, CONFIG)
+    assert not any(name in EQUITY for name, _ in reads.calls)
+    assert not state["analysis"].briefs
+    assert state["plan"].steps[1].asset is None
+    assert state["analysis"].research_quality in {"partial", "insufficient_evidence"}
+
+
+async def test_primary_listing_quotes_when_web_listing_fails(settings: Settings):
+    from fakes import research_findings
+
+    reads = tesla_reads(listing=None)
+    model = FakeChatModel(
+        [
+            plan(
+                TESLA_STEP,
+                ISSUER,
+                topics=["risk"],
+                company_query="tesla",
+                save_requested=True,
+            ),
+            draft(TESLA_PROSE, findings=research_findings(["yahoo:TSLA"])),
+        ]
+    )
+    graph = build_graph(
+        [reads.tool(n) for n in READ_TOOLS | WRITE_TOOLS], model=model, settings=settings
+    )
+    state = await graph.ainvoke({"goal": TESLA_GOAL}, CONFIG)
+    assert [name for name, _ in reads.calls if name in EQUITY] == list(EQUITY)
+    brief = state["analysis"].briefs[0]
+    assert brief.symbol == "TSLA" and brief.name == "Tesla, Inc."
+    assert brief.what_it_is.startswith("Electric vehicles")
+    assert not brief.identity_checked
+    assert not state["analysis"].candidates
+    assert all(a.tool_name != "watchlist_add" for a in state["analysis"].actions)
+
+
+async def test_tight_budget_fetches_market_reads_before_news(settings: Settings):
+    from fakes import research_findings
+
+    settings.max_tool_calls = 7
+    reads = tesla_reads(listing=None, news=True)
+    model = FakeChatModel(
+        [
+            plan(TESLA_STEP, ISSUER, topics=["risk"], company_query="tesla"),
+            draft(TESLA_PROSE, findings=research_findings(["yahoo:TSLA"])),
+        ]
+    )
+    graph = build_graph(
+        [reads.tool(n) for n in READ_TOOLS | WRITE_TOOLS], model=model, settings=settings
+    )
+    state = await graph.ainvoke({"goal": TESLA_GOAL, "read_limit": 7}, CONFIG)
+    names = [name for name, _ in reads.calls]
+    assert names[:2] == ["watchlist_list", "equity_search"]
+    assert [name for name in names if name in EQUITY] == list(EQUITY)
+    assert names.index("equity_quote") < names.index("equity_snapshot")
+    assert not any(args.get("news") for name, args in reads.calls if name == "search_web")
+    assert names[-1] == "equity_snapshot"
+    assert state["reads_used"] == 7
+    assert state["analysis"].briefs[0].name == "Tesla, Inc."
+
+
+TESLA_GUESSED_STEPS = (
+    {"id": "es1", "objective": "search equity for tesla", "tool_names": ["equity_search"]},
+    {
+        "id": "ep1",
+        "asset": "TSLA",
+        "objective": "profile tesla equity",
+        "tool_names": ["equity_profile", "equity_quote", "equity_snapshot"],
+    },
+    {"id": "esnap1", "objective": "snapshot tesla equity", "tool_names": ["equity_snapshot"]},
+    {"id": "sw1", "objective": "web search risks catalysts tesla", "tool_names": ["search_web"]},
+)
+
+
+async def test_tesla_company_plan_drops_guessed_ticker_and_extra_snapshot(settings: Settings):
+    update = await planner(
+        cast(State, {"goal": TESLA_GOAL}),
+        FakeChatModel([plan(*TESLA_GUESSED_STEPS, topics=["risk"], company_query="tesla")]),
+        list(READ_TOOLS),
+    )
+    plan_ = update["plan"]
+    assert "error" not in update
+    assert not any(step.asset for step in plan_.steps)
+    assert not any(step.id == "esnap1" for step in plan_.steps)
+    assert {"equity_search", "search_web"} <= {n for step in plan_.steps for n in step.tool_names}
+
+
+async def test_tesla_failed_listing_omits_false_and_duplicate_limitations(settings: Settings):
+    from fakes import research_findings
+
+    reads = tesla_reads(listing=None)
+    model = FakeChatModel(
+        [
+            plan(*TESLA_GUESSED_STEPS, topics=["risk"], company_query="tesla"),
+            draft(TESLA_PROSE, findings=research_findings(["yahoo:TSLA"])),
+        ]
+    )
+    graph = build_graph(
+        [reads.tool(n) for n in READ_TOOLS | WRITE_TOOLS], model=model, settings=settings
+    )
+    state = await graph.ainvoke({"goal": TESLA_GOAL}, CONFIG)
+    brief = state["analysis"].briefs[0]
+    limitations = state["analysis"].limitations
+    assert brief.symbol == "TSLA" and brief.name == "Tesla, Inc."
+    assert not brief.identity_checked
+    assert [name for name, _ in reads.calls if name in EQUITY] == list(EQUITY)
+    assert "The requested identity could not be cross-checked against web sources." in limitations
+    assert "The listing or background web search could not be checked." in limitations
+    assert not any("planned market checks" in text for text in limitations)
+    assert not any("planned research checks failed" in text for text in limitations)
+    assert not any("Recent events may be missing" in text for text in limitations)
+    assert not any(n.step_id == "esnap1" for n in state["notes"])
+
+
+async def test_tesla_news_failure_mentions_recent_events(settings: Settings):
+    from fakes import research_findings
+
+    settings.max_research_rounds = 1
+    listing = {
+        "results": [
+            dict(
+                url="https://example.org/listing",
+                title="Tesla, Inc. (TSLA) Nasdaq",
+                snippet="Tesla, Inc. NASDAQ: TSLA",
+            )
+        ]
+    }
+    reads = tesla_reads(listing=listing, news=False)
+    reads.responses["search_web"].extend([FAILED, FAILED])
+    model = FakeChatModel(
+        [
+            plan(TESLA_STEP, ISSUER, topics=["risk"], company_query="tesla"),
+            draft(TESLA_PROSE, findings=research_findings(["yahoo:TSLA"])),
+        ]
+    )
+    graph = build_graph(
+        [reads.tool(n) for n in READ_TOOLS | WRITE_TOOLS], model=model, settings=settings
+    )
+    limitations = (await graph.ainvoke({"goal": TESLA_GOAL}, CONFIG))["analysis"].limitations
+    assert "Recent news could not be checked. Recent events may be missing." in limitations
+    assert "The listing or background web search could not be checked." not in limitations

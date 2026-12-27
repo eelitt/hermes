@@ -110,15 +110,26 @@ def _evidence(notes: list[ResearchNote]) -> tuple[list[dict], dict[str, Article]
     return evidence, articles
 
 
+_WORKFLOW = re.compile(
+    r"\b(?:watchlist intent|save intent|no (?:explicit )?watchlist|auto.approv\w*|"
+    r"passed (?:as|because|due to|for lack)|disposition[: ]+(?:pass|watch)|"
+    r"(?:missing|no) (?:explicit )?save request|awaiting approval|export_markdown)\b",
+    re.I,
+)
+
+
 def _summary(draft: Draft) -> None:
-    if re.search(
-        r"\b(?:watchlist intent|save intent|no (?:explicit )?watchlist|auto.approv\w*|"
-        r"passed (?:as|because|due to|for lack)|disposition[: ]+(?:pass|watch)|"
-        r"(?:missing|no) (?:explicit )?save request|awaiting approval|export_markdown)\b",
-        draft.summary,
-        re.I,
-    ):
+    if _WORKFLOW.search(draft.summary):
         raise ValueError("Summarize research only. Remove workflow and save decisions.")
+
+
+def _research_summary(text: str) -> str:
+    kept = [
+        part.strip()
+        for part in re.split(r"(?<=[.!?])\s+", text.strip())
+        if part.strip() and not _WORKFLOW.search(part)
+    ]
+    return " ".join(kept) or "See the sourced findings below."
 
 
 def _findings(
@@ -255,9 +266,18 @@ def _findings(
             0, "The ticker and issuer could not be matched. Verify the asset before relying on it."
         )
     latest = attempts(notes)
+    latest_web: dict[tuple[str, str | None], ResearchNote] = {}
+    for note in notes:
+        if note.tool == "search_web" and "receipt" in note.metadata:
+            latest_web[note.step_id, note.requested_asset] = note
+    for note in latest_web.values():
+        if note.code == "ok":
+            continue
+        if note.step_id == "recent-news":
+            issues.append("Recent news could not be checked. Recent events may be missing.")
+        else:
+            issues.append("The listing or background web search could not be checked.")
     for (_, tool, asset), code in latest.items():
-        if code != "ok" and tool == "search_web":
-            issues.append("Some web sources could not be checked. Recent events may be missing.")
         if code != "ok" and tool == "equity_snapshot":
             issues.append(f"{asset} market data was incomplete. Valuation metrics may be missing.")
     for brief in briefs:
@@ -276,12 +296,23 @@ def _findings(
         n.code == "not_called"
         and n.tool in EQUITY + CRYPTO
         and (n.step_id, n.tool, n.requested_asset) not in latest
+        and not _market_done(notes, n.tool, n.requested_asset)
         for n in notes
     ):
         issues.append("Some planned market checks were not completed.")
     if not briefs:
         issues.insert(0, "No market snapshot could be confirmed.")
     return findings, sources, list(dict.fromkeys(issues))
+
+
+def _market_done(notes: list[ResearchNote], tool: str, asset: str | None) -> bool:
+    return any(
+        n.tool == tool
+        and n.code == "ok"
+        and "receipt" in n.metadata
+        and (asset is None or n.requested_asset == asset)
+        for n in notes
+    )
 
 
 def _workflow_limits(
@@ -613,11 +644,6 @@ def check(
         )
     ):
         limitations.append("No valuation metrics could be verified.")
-    if any(
-        s.status in {"failed", "skipped"} and "watchlist_list" not in s.tool_names
-        for s in plan.steps
-    ):
-        limitations.append("Some planned research checks failed.")
     reasons = []
     expects_market = (
         plan.intent in {"price", "research"}
@@ -739,6 +765,18 @@ async def analyst(state: State, model: Any, settings: Settings, run_id: str) -> 
         "reads": settings.max_tool_calls - state["reads_used"],
         "turns": MAX_TURNS - state["research_turns_used"],
     }
+    checks = 0
+
+    def check_draft(draft: Draft) -> None:
+        nonlocal checks
+        checks += 1
+        try:
+            _summary(draft)
+        except ValueError:
+            if checks < 2:
+                raise
+            draft.summary = _research_summary(draft.summary)
+
     try:
         draft = await structured(
             model,
@@ -748,7 +786,7 @@ async def analyst(state: State, model: Any, settings: Settings, run_id: str) -> 
                 HumanMessage(content=state["goal"]),
                 HumanMessage(content=json.dumps(context)),
             ],
-            _summary,
+            check_draft,
         )
     except ValueError as exc:
         return {"error": str(exc)}

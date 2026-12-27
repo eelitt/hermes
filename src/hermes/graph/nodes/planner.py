@@ -11,6 +11,107 @@ from hermes.llm import PlanError, structured
 from hermes.mcp_runtime import UPSTREAM_READS
 from hermes.tracing import intent_corrected
 
+_FILLER = {
+    "a",
+    "about",
+    "an",
+    "analysis",
+    "analyze",
+    "analyse",
+    "and",
+    "as",
+    "background",
+    "catalyst",
+    "catalysts",
+    "compare",
+    "comparison",
+    "diligence",
+    "due",
+    "earnings",
+    "equity",
+    "for",
+    "fundamentals",
+    "investment",
+    "listing",
+    "monitor",
+    "my",
+    "news",
+    "of",
+    "or",
+    "outlook",
+    "password",
+    "please",
+    "portfolio",
+    "price",
+    "quote",
+    "recent",
+    "research",
+    "risk",
+    "risks",
+    "secret",
+    "share",
+    "shares",
+    "stock",
+    "stocks",
+    "the",
+    "thesis",
+    "ticker",
+    "to",
+    "valuation",
+    "valuations",
+    "watchlist",
+    "with",
+}
+_QUERY = re.compile(r"[\w .&'()+,-]{1,160}")
+_BANNED = re.compile(r"\b(my|portfolio|watchlist|password|secret|api key|research|please)\b", re.I)
+_PRIVATE = re.compile(r"\b(my|portfolio|watchlist|password|secret|api key)\b", re.I)
+_REQUEST = re.compile(r"\b(research|please)\b", re.I)
+_GENERIC = {"stock", "shares", "equity", "ticker", "company", "listing"}
+
+
+def _public_query(text: str) -> bool:
+    return bool(
+        _QUERY.fullmatch(text)
+        and any(c.isalnum() for c in text)
+        and not _BANNED.search(text)
+        and text.casefold() not in _GENERIC
+    )
+
+
+def _in_goal(goal: str, text: str) -> bool:
+    return bool(re.search(rf"(?<!\w){re.escape(text)}(?!\w)", goal, re.I))
+
+
+def public_subject(goal: str) -> str | None:
+    kept = [
+        word
+        for word in re.findall(r"[A-Za-z0-9]+(?:[.&'+-][A-Za-z0-9]+)*", goal)
+        if word.casefold() not in _FILLER
+    ]
+    if not kept:
+        return None
+    joined = " ".join(kept)
+    if _public_query(joined) and _in_goal(goal, joined):
+        return joined[:100]
+    for word in kept:
+        if _public_query(word) and _in_goal(goal, word):
+            return word[:100]
+    return None
+
+
+def repair_query(goal: str, query: str | None) -> str | None:
+    if not query:
+        return query
+    text = query.strip()
+    subject = public_subject(goal)
+    if _PRIVATE.search(text) or not subject:
+        return text
+    if _REQUEST.search(text):
+        return subject
+    if not _in_goal(goal, text) and subject.casefold() in text.casefold():
+        return subject
+    return text
+
 
 class PlannerOutput(Plan):
     """Require the field from the provider without changing saved Plan records."""
@@ -49,7 +150,7 @@ async def planner(state: State, model: Any, reads: list[str]) -> dict:
         watch = "watchlist_list"
         watch_steps = [step for step in plan.steps if watch in step.tool_names]
         if not watch_steps:
-            if not plan.steps or len(plan.steps) >= 5:
+            if len(plan.steps) >= 5:
                 raise PlanError("watchlist_step", "Include one watchlist_list step")
             ids = {step.id for step in plan.steps}
             key = "watchlist"
@@ -92,6 +193,8 @@ async def planner(state: State, model: Any, reads: list[str]) -> dict:
         if plan.intent == "price":
             plan.topics = []
             plan.news_query = None
+            if not plan.company_query and not any(s.asset for s in plan.steps):
+                plan.company_query = public_subject(goal)
             if not (plan.company_query or any(s.asset for s in plan.steps)):
                 raise PlanError(
                     "incorrect_intent",
@@ -117,6 +220,24 @@ async def planner(state: State, model: Any, reads: list[str]) -> dict:
                 re.sub(rf"\s*\(\s*{re.escape(ticker)}\s*\)$", "", query, flags=re.I).strip()
                 or ticker
             )
+        if plan.intent == "research" or plan.topics:
+            crypto = "crypto_search" in names_used or any(
+                set(CRYPTO).intersection(step.tool_names)
+                or (step.asset and step.asset == step.asset.lower())
+                for step in plan.steps
+            )
+            named = any(step.asset for step in plan.steps)
+            query_ok = bool(
+                plan.news_query
+                and any(word.casefold() in goal.casefold() for word in plan.news_query.split())
+            )
+            if not named and not plan.company_query and not query_ok:
+                if subject := public_subject(goal):
+                    plan.news_query = subject
+                    if not crypto:
+                        plan.company_query = subject
+        plan.news_query = repair_query(goal, plan.news_query)
+        plan.company_query = repair_query(goal, plan.company_query)
         for query in (plan.news_query, plan.company_query):
             if query is not None and (
                 not re.fullmatch(r"[\w .&'()+,-]{1,160}", query)
@@ -192,6 +313,17 @@ async def planner(state: State, model: Any, reads: list[str]) -> dict:
                     plan.steps.append(
                         PlanStep(id=name, objective="Verify issuer and listing", tool_names=[name])
                     )
+        if plan.company_query:
+            for step in plan.steps:
+                if step.asset and step.asset.upper() not in tickers:
+                    step.asset = None
+            equity_only = [
+                step
+                for step in plan.steps
+                if step.tool_names and set(step.tool_names) <= set(EQUITY)
+            ]
+            for step in equity_only[1:]:
+                plan.steps.remove(step)
         if (
             plan.intent == "research"
             and not any(s.asset for s in plan.steps)

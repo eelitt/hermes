@@ -95,13 +95,51 @@ def _issuer(text: str) -> str:
     )
 
 
+_US_EXCHANGES = {"NMS", "NYQ"}
+
+
+def _search_rows(notes: list[ResearchNote]) -> list[dict]:
+    return [
+        n.metadata
+        for n in notes
+        if n.source.startswith("equity_search:") and n.metadata.get("exchange")
+    ]
+
+
+def _exact_match(query: str, row: dict) -> bool:
+    if not row.get("exchange") or not _issuer(query):
+        return False
+    symbol, name = row["symbol"], row["name"]
+    return query.upper() == symbol or _issuer(query) in {
+        _issuer(name),
+        _issuer(row.get("short_name") or ""),
+    }
+
+
+def _primary_row(query: str, notes: list[ResearchNote]) -> dict | None:
+    rows = [row for row in _search_rows(notes) if _exact_match(query, row)]
+    if not rows:
+        return None
+    if len({_issuer(row["name"]) for row in rows}) == 1:
+        us = [row for row in rows if row.get("exchange") in _US_EXCHANGES]
+        if len(us) == 1:
+            return us[0]
+    return rows[0] if len(rows) == 1 else None
+
+
+def _lead_row(query: str, notes: list[ResearchNote]) -> dict | None:
+    if lead := _primary_row(query, notes):
+        return lead
+    rows = _search_rows(notes)
+    return rows[0] if len(rows) == 1 else None
+
+
 def _candidate(query: str, notes: list[ResearchNote]) -> str | None:
     sources = {
         n.source
         for n in notes
         if n.tool == "search_web" and n.source.startswith(("https://", "http://"))
     }
-    matches = set()
     verified = set()
     for note in notes:
         if not note.source.startswith("equity_search:"):
@@ -110,19 +148,15 @@ def _candidate(query: str, notes: list[ResearchNote]) -> str | None:
         symbol, name = row["symbol"], row["name"]
         if not row.get("exchange") or not _issuer(query):
             continue
-        exact = query.upper() == symbol or _issuer(query) in {
-            _issuer(name),
-            _issuer(row.get("short_name") or ""),
-        }
-        if exact:
-            matches.add(symbol)
+        exact = _exact_match(query, row)
         if listing(notes, symbol, name, sources) and (
             exact or listing(notes, symbol, query, sources)
         ):
             verified.add(symbol)
     if verified:
-        matches = verified
-    return next(iter(matches)) if len(matches) == 1 else None
+        return next(iter(verified)) if len(verified) == 1 else None
+    row = _primary_row(query, notes)
+    return row["symbol"] if row else None
 
 
 async def researcher(
@@ -258,12 +292,7 @@ async def researcher(
         web_key = (web.id, "search_web", None)
         if attempts(notes).get(search_key) != "ok":
             await dispatch(search_key, {"query": company})
-        rows = [
-            n.metadata
-            for n in notes
-            if n.source.startswith("equity_search:") and n.metadata.get("exchange")
-        ]
-        lead = rows[0] if len(rows) == 1 else None
+        lead = _lead_row(company, notes)
         term = f"{company} official stock listing"
         if lead:
             exchange = {"NMS": "Nasdaq", "NYQ": "NYSE"}.get(lead["exchange"], lead["exchange"])
@@ -276,8 +305,12 @@ async def researcher(
                 {"symbol": lead["symbol"]},
                 probe=True,
             )
-        # Preserve background and news even if the model requests a large batch.
-        investigation_limit = min(used + 2, limit - 2)
+        # Keep quote, profile and snapshot available once a candidate is known.
+        if _candidate(company, notes):
+            investigation_limit = used
+        else:
+            # Preserve background and news even if the model requests a large batch.
+            investigation_limit = min(used + 2, limit - 2)
     elif deep:
         backgrounds = {s.asset for s in plan.steps if s.asset} or {None}
         remaining = sum(
@@ -405,8 +438,18 @@ async def researcher(
                 ):
                     provisional[0].metadata.pop("provisional")
                     notes.extend(provisional[1:])
-                elif used < limit - 1:
+                elif used < limit:
                     await dispatch((target.id, tool, symbol), {"symbol": symbol})
+            plan.steps = [
+                step
+                for step in plan.steps
+                if step is target
+                or not (
+                    step.asset in (None, symbol)
+                    and step.tool_names
+                    and set(step.tool_names) <= set(EQUITY)
+                )
+            ]
         else:
             notes.append(gap(("issuer", "equity_search", None), "unconfirmed"))
 

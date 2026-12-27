@@ -72,7 +72,21 @@ def scripted(task_id: str, *, failures: bool = False) -> FakeChatModel:
         *([batch(*calls)] if discovery else []),
     ]
     if failures and discovery:
-        script.insert(0, reply(in_scope=True, intent="price", steps=[]))
+        script.insert(
+            0,
+            reply(
+                in_scope=True,
+                intent="discovery",
+                steps=[
+                    {"id": "list", "objective": "existing", "tool_names": ["watchlist_list"]},
+                    {
+                        "id": "find",
+                        "objective": "pick",
+                        "tool_names": ["crypto_search", "note_save"],
+                    },
+                ],
+            ),
+        )
         briefs[0]["risks"] = []
     if failures and task_id == "crypto-watch-01":
         return FakeChatModel([*script, TimeoutError("private detail")])
@@ -208,7 +222,7 @@ def test_timeout_and_demoted_discovery(offline: dict, monkeypatch: pytest.Monkey
     }
     assert search["schema_retries"] == 1
     nodes = search["usage"]["nodes"]
-    assert nodes[0]["schema_error"] == "Invalid Plan: watchlist_step"
+    assert nodes[0]["schema_error"] == "Invalid Plan: tool_allowlist"
     assert nodes[1]["schema_retry"] and search["checker"]["watches_demoted"] == 1
     assert nodes[3]["watch_demotions"] == {"coingecko:fetch-ai": "risks:too_short"}
 
