@@ -58,6 +58,12 @@ def _summary(data: dict, path: Path) -> None:
         typer.echo("Cost unavailable")
     if data.get("error"):
         typer.echo(f"Error: {data['error']}")
+    if data.get("research_quality") in ("partial", "insufficient_evidence"):
+        typer.echo(
+            "Partial research" if data["research_quality"] == "partial" else "Research unsuccessful"
+        )
+        for reason in data["quality_reasons"]:
+            typer.echo(f"- {reason}")
     plan = data.get("plan") or {}
     if plan.get("in_scope") is False:
         reason = plan.get("refusal_reason") or "Hermes only researches crypto and public equities."

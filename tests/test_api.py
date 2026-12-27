@@ -8,7 +8,7 @@ from uuid import uuid4
 
 import httpx
 import pytest
-from fakes import FakeChatModel, batch, reply
+from fakes import FakeChatModel, reply
 from fastmcp import Client
 from fastmcp.client.group import ClientGroup
 from langchain_core.messages import BaseMessage
@@ -155,6 +155,7 @@ async def test_two_saves_stale_approval_and_export(settings: Settings) -> None:
     names = ["crypto_quote", "crypto_profile"]
     plan = reply(
         in_scope=True,
+        intent="price",
         save_requested=True,
         steps=[
             {"id": "list", "objective": "Check", "tool_names": ["watchlist_list"]},
@@ -182,7 +183,7 @@ async def test_two_saves_stale_approval_and_export(settings: Settings) -> None:
         ],
     )
     model = FakeChatModel(
-        [plan, batch(*[(name, {"coin_id": coin}) for coin in coins for name in names]), analysis]
+        [plan, analysis]
     )
     root = settings.data_dir
     provider = market.create_server(settings, httpx.MockTransport(quote))
@@ -361,7 +362,7 @@ async def test_queue_limit_cancel_and_stopped_resume(
             resumed = await settled(c, path)
             assert resumed["stage"] == "done"
             assert resumed["actions"][0]["action_id"] == result["actions"][0]["action_id"]
-            assert len(model.calls) == 3
+            assert len(model.calls) == 2
 
 
 @pytest.mark.parametrize("export", [False, True])
@@ -431,11 +432,11 @@ async def test_recover_deletion(
     async with servers(settings) as tools, api(settings, tools, scripted()) as c:
         await c.post("/runs", json={"id": key, "goal": GOAL, "deep": True, "auto_approve": False})
         review = await settled(c, path)
-        assert review["read_limit"] == 12 and review["deep"] and review["started_at"]
+        assert review["read_limit"] == 20 and review["deep"] and review["started_at"]
         settings.deep_max_tool_calls = 9
         await c.post(path + "/approval", json=decision(review, False))
         pending = await settled(c, path)
-        assert pending["read_limit"] == 12
+        assert pending["read_limit"] == 20
         await c.post(path + "/approval", json=decision(pending, False))
         assert (await settled(c, path))["finished_at"]
         if failure == "database":
@@ -479,3 +480,52 @@ async def test_recover_deletion(
             assert not conn.execute(
                 "SELECT 1 FROM checkpoints WHERE thread_id=?", (key,)
             ).fetchall()
+
+
+async def test_historical_quality_and_pending_snapshot(settings: Settings):
+    from hermes.api import Operator
+    from hermes.graph.state import Analysis, Plan
+
+    analysis = dict(
+        summary="Historical conclusion",
+        briefs=[],
+        candidates=[],
+        gaps=[],
+        needs_more_research=False,
+        actions=[],
+    )
+    plan = dict(in_scope=True, steps=[], topics=[], news_query=None)
+    assert Plan.model_validate(plan).intent is None
+    assert Analysis.model_validate(analysis).research_quality is None
+    old: dict = dict(
+        status="completed",
+        plan=plan,
+        analysis=analysis,
+        artifact_path="old.md",
+        notes=[dict(tool="search_web", source="researcher", kind="gap", claim="upstream")],
+    )
+    pending = dict(
+        action_id="pending:0", tool_name="export_markdown", arguments={"body_markdown": "Frozen"}
+    )
+    session = runs.Session(
+        None,
+        [],
+        [],
+        {
+            "old": old,
+            "pending": dict(old, status="interrupted", pending=pending),
+            "report": dict(
+                old, notes=[], analysis=dict(analysis, findings=[{"text": "Historical finding"}])
+            ),
+        },
+    )
+    op = Operator(settings, session, None)
+    assert op.snapshot("pending")["pending_interrupt"] == pending
+    assert op.snapshot("report")["analysis"]["summary"] == "Historical conclusion"
+    historical = op.snapshot("old")
+    assert historical["research_quality"] == "insufficient_evidence"
+    assert (
+        historical["artifact_path"] == "old.md"
+        and historical["analysis"]["summary"] != analysis["summary"]
+    )
+    assert old["analysis"]["summary"] == "Historical conclusion"

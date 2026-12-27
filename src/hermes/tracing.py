@@ -62,7 +62,7 @@ class Trace:
             if qualified in cards:
                 cards[settings.llm_model] = cards[qualified]
             elif provider != "grok":
-                cards.pop(settings.llm_model,None)
+                cards.pop(settings.llm_model, None)
         self.segment: dict | None = None
         self.current_node: dict | None = None
         self.starts: dict[str, float] = {}
@@ -415,6 +415,7 @@ def tool_call(
             span,
             "ok" if call["ok"] else "uncertain" if call["ok"] is None else "failed",
             error_code=call["error_code"],
+            provider=call.get("provider"),
         )
         trace.save()
         trace.event(
@@ -423,6 +424,13 @@ def tool_call(
             ok=call["ok"],
             error_code=call["error_code"],
             duration_ms=call["duration_ms"],
+        )
+
+
+def intent_corrected(*, missing: bool) -> None:
+    if trace := _current.get():
+        trace.data["nodes"][-1]["intent_correction"] = (
+            "missing_intent" if missing else "incorrect_intent"
         )
 
 

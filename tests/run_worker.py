@@ -6,7 +6,7 @@ import sys
 from contextlib import asynccontextmanager
 
 import httpx
-from fakes import FakeChatModel, batch, reply
+from fakes import FakeChatModel, reply
 from fastmcp import Client
 from fastmcp.client.group import ClientGroup
 from langchain_core.tools import BaseTool
@@ -21,6 +21,7 @@ from hermes.servers import local, market
 def scripted() -> FakeChatModel:
     plan = reply(
         in_scope=True,
+        intent="price",
         save_requested=True,
         steps=[
             {"id": "watch", "objective": "Check", "tool_names": ["watchlist_list"]},
@@ -36,9 +37,6 @@ def scripted() -> FakeChatModel:
     return FakeChatModel(
         [
             plan,
-            batch(
-                ("crypto_quote", {"coin_id": "bitcoin"}), ("crypto_profile", {"coin_id": "bitcoin"})
-            ),
             reply(
                 summary="Sourced",
                 briefs=[
@@ -67,6 +65,7 @@ async def servers(settings: Settings):
         "id": "bitcoin",
         "name": "Bitcoin",
         "symbol": "btc",
+        "description": {"en": "Synthetic network"},
         "market_data": {"current_price": {"usd": 42}},
     }
     transport = httpx.MockTransport(lambda _: httpx.Response(200, json=coin))

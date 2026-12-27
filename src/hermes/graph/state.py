@@ -14,13 +14,16 @@ class PlanStep(BaseModel):
     asset: str | None = None
     objective: str
     tool_names: list[str] = []
-    status: Literal["pending", "done", "skipped"] = "pending"
+    status: Literal["pending", "done", "skipped", "failed"] = "pending"
 
 
 type Topic = Literal["context", "catalyst", "risk", "valuation", "monitor", "comparison", "news"]
+type Intent = Literal["research", "price", "discovery"]
 
 
 class Plan(BaseModel):
+    intent: Intent | None = None
+    company_query: str | None = Field(default=None, max_length=100)
     topics: list[Topic] = Field(
         default_factory=list, description="Research objectives. Empty for price only."
     )
@@ -203,6 +206,8 @@ class ProposedAction(BaseModel):
 
 
 class Analysis(BaseModel):
+    research_quality: Literal["complete", "partial", "insufficient_evidence"] | None = None
+    quality_reasons: list[str] = []
     findings: list[Finding] = []
     articles: list[Article] = []
     limitations: list[str] | None = None

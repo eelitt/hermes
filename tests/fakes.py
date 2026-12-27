@@ -1,5 +1,6 @@
 import json
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from typing import Any
 
 from langchain_core.messages import AIMessage, BaseMessage
@@ -46,6 +47,46 @@ class FakeChatModel:
 
 def reply(**payload) -> AIMessage:
     return AIMessage(content=json.dumps(payload))
+
+
+def research_findings(sources: list[str]) -> list[dict]:
+    items = [dict(topic="news", text="Scheduled update", sources=["https://example.org/update"])]
+    for source in sources:
+        for topic in (
+            "context",
+            "bull",
+            "bear",
+            "risk",
+            "catalyst",
+            "monitor",
+            "comparison",
+            "valuation",
+        ):
+            items.append(
+                dict(
+                    topic=topic,
+                    asset=source,
+                    text="Synthetic evidence",
+                    sources=[source],
+                    impact="Demand",
+                    signal="Volume",
+                )
+            )
+    return items
+
+
+def synthetic_news() -> dict:
+    return dict(
+        provider="ddgs",
+        results=[
+            dict(
+                title="Update",
+                url="https://example.org/update",
+                snippet="Scheduled update",
+                published_at=datetime.now(UTC).isoformat(),
+            )
+        ],
+    )
 
 
 def batch(*calls: tuple[str, dict]) -> AIMessage:

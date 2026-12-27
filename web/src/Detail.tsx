@@ -145,7 +145,30 @@ export function Detail({ run, runs, post, deleteRun, busy, progress, developer, 
     {run.stage === 'stopped' &&
       <button disabled={busy} className="primary" onClick={() => post(`${url}/resume`)}>Resume research</button>}
   </div>
-  const explanation = problem && <section className="outcome">
+  const failed = run.research_quality === 'insufficient_evidence'
+  const partial = run.research_quality === 'partial'
+  const snapshot = !!analysis?.briefs.some(asset => asset.facts.length)
+  const quality = failed ? <section className="outcome" role="status">
+    <h2>Research unsuccessful</h2>
+    <p>{analysis?.summary}</p>
+    <ul>{run.quality_reasons?.map(reason => <li key={reason}>{reason}</li>)}</ul>
+    <p>{run.artifact_path ? 'A historical export exists. Its conclusion lacks supporting evidence.' : 'No research was saved.'}</p>
+    <div className="buttons">
+      <button onClick={edit}>Retry research</button>
+      <button onClick={() => setTrace(!trace)}>{trace ? 'Hide diagnostics' : 'View diagnostics'}</button>
+    </div>
+    {trace && !developer && <LiveTrace url={url} progress={progress} run={run}/>}
+  </section> : partial && <section className="outcome" role="status">
+    <h2>{snapshot ? 'Research with stated gaps' : 'Partial research'}</h2>
+    {snapshot
+      ? <p>The market overview and summary below remain usable. Remaining gaps are listed as limitations.</p>
+      : <ul>{run.quality_reasons?.map(reason => <li key={reason}>{reason}</li>)}</ul>}
+    {pending && <p>Only a Markdown export is available. It requires your approval.</p>}
+    <div className="buttons">
+      <button onClick={edit}>Retry research</button>
+    </div>
+  </section>
+  const explanation = !failed && problem && <section className="outcome">
     <h2>{statusText(run)}</h2>
     <p>{problem}</p>
     <button onClick={edit}>{plan?.in_scope === false || run.stage === 'stopped' ? 'Edit goal' : 'Start again'}</button>
@@ -163,8 +186,8 @@ export function Detail({ run, runs, post, deleteRun, busy, progress, developer, 
     run, pairs: comparisons(run, runs, chosen),
     selectBaseline: (source: string, id: string) => choose(old => ({ ...old, [source]: id })),
   }
-  const journal = analysis && plan?.in_scope && <Journal {...history} analysis={analysis}/>
-  const overview = analysis && plan?.in_scope !== false && <section>
+  const journal = !failed && analysis && plan?.in_scope && <Journal {...history} analysis={analysis}/>
+  const overview = !failed && analysis && plan?.in_scope !== false && <section>
     <div className="row"><h2>What we found</h2><button onClick={edit}>Research again</button></div>
     {run.started_at && <small>{run.deep ? 'Deep research' : 'Research'} on {run.started_at.slice(0,10)}</small>}
     <Findings analysis={analysis} topic="context" preview/>
@@ -185,6 +208,7 @@ export function Detail({ run, runs, post, deleteRun, busy, progress, developer, 
         {controls}
       </div>
       <h1 tabIndex={-1}>{run.goal}</h1>
+      {quality}
       {explanation}
       {journal || (run.artifact_path && <Export run={run} developer={false} />)}
       {review}
@@ -200,8 +224,9 @@ export function Detail({ run, runs, post, deleteRun, busy, progress, developer, 
     </div>
     <h1 tabIndex={-1}>{run.goal}</h1>
     <small>Research rounds: {run.research_rounds} · Run {run.id}</small>
+    {quality}
     {explanation}
-    {run.error && <p role="alert">{run.error}</p>}
+    {!failed && run.error && <p role="alert">{run.error}</p>}
     {progress && <pre role="status">{Object.entries(progress).filter(([, v]) => v != null).map(([k, v]) => k === 'event' ? String(v) : `${k}: ${v}`).join(' · ')}</pre>}
     {journal}
     {review}

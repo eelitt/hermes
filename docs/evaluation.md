@@ -1,14 +1,20 @@
 # Evaluation and tests
 
-Owner: the harness, golden tasks, and required automated tests. Last updated: 2026-12-26.
+Owner: the harness, golden tasks, and required automated tests. Last updated: 2026-12-27.
 
 ## Research and approval regression cases
 
-Exercise mixed-asset profile gaps, invalid prices, conflicting crypto IDs, unrelated listing results, summary correction, citation categories, cases, speculative and unsupported dates. Test both read budgets, news reservation, depth persistence through approval and interrupted deletion across the database, trace and checkpoint boundaries. Run local comparison tests for baseline selection and removal, units, missing dates and identity mismatches.
+Reproduce the failed company run synthetically with omitted intent, empty topics, missing public query, unrelated watchlist entries, repeated web failures and unsupported private-status prose. A named-asset research goal still fetches quote, profile, snapshot and news when the model omits intent, topics or tools. Require bounded provider attempts, independent text and news availability, Tavily recovery, ambiguous and corroborated Yahoo matches, no analyst model or actor for insufficient evidence, and manual-only partial exports even after automatic resume. Check legacy snapshots and approvals. Run live connectivity checks separately without saving responses. Benchmark fixture version 2 adds synthetic news for substantive research.
+
+Exercise brand and legal-name mismatches with and without a corroborating model search. Verify provisional snapshot isolation, promotion without a second snapshot, independent watch checks, keyless Yahoo fallback and alternate queries. Repeated empty results must leave deep searches available. Repeated provider failures must stop only the affected channel.
+
+Under sustained search pressure verify the standard eight-read limit, legacy twelve-read deep runs and new twenty-read deep runs. Exercise both providers for background, news, primary sources and events before spending spare reads on reformulations. Check that CLI and operator resume retain the original limit.
+
+Exercise mixed-asset profile gaps, invalid prices, conflicting crypto IDs, unrelated listing results, summary correction, citation categories, and, on deep runs, cases plus speculative and unsupported dates. Standard research omits bull, bear and event findings. Test both read budgets, news reservation, depth persistence through approval and interrupted deletion across the database, trace and checkpoint boundaries. Run local comparison tests for baseline selection and removal, units, missing dates and identity mismatches.
 
 Check web-only introductions, profile fallback without duplicate export text and terminal deletion across restart. Verify pending approval protection, checkpoint removal, ID reservation and retained saves.
 
-Use synthetic uncertain SPCX research, conflicting symbols, fabricated references, missing dates, news failures and price-only goals. Assert topic coverage or limitations, preservation of analytical risks without saves and bounded retries. Exercise guarded watchlist browsing, pagination and search. Confirm reading pending analysis leaves the decision untouched, skipping all writes preserves the findings and skipping watchlist while accepting export writes only the reviewed file.
+Use synthetic uncertain SPCX research, conflicting symbols, fabricated references, missing dates, news failures and price-only goals. Assert topic coverage or limitations, preservation of analytical risks without saves and bounded retries. When a quote or profile snapshot is present, keep the model summary even if catalysts or news are missing, omit bull, bear and event findings on standard research, and do not describe that snapshot as unverified. Missing market data still fails or stays partial. Price-only named-asset lookups skip news. Deep searches wait until the core snapshot exists. Company discovery still refuses to quote an unresolved listing. Exercise guarded watchlist browsing, pagination and search. Confirm reading pending analysis leaves the decision untouched, skipping all writes preserves the findings and skipping watchlist while accepting export writes only the reviewed file.
 
 ## Principles
 
@@ -43,7 +49,7 @@ Compute these from the same timeline for operational and golden runs. Keep their
 | Local server | Preserve `created_at` and `flip_if` on valid upsert; reject another coin at the same ticker without changing the row. Exact lookup finds row 21. Reject export path arguments, missing headings and different bytes at the destination. Files stay under the data directory |
 | Receipts | Replay each database write after a later update: return the original result without reverting the update. Reject changed arguments for the same ID. Rollback leaves neither mutation nor receipt. Identical export replay returns the same path |
 | Routing | In-scope goes to researcher, refusal and `error` to END. Code reads the watchlist first. Retry only unresolved keys per `graph.md` while a round and both budgets remain. Failed exact membership lookup yields unknown |
-| Budgets | Two stocks, initial list and exact batch fit eight reads. Stop a batch before read nine, count timeouts, enforce eight researcher turns independently across rounds and still reach export |
+| Budgets | Two stocks, initial list and exact batch fit eight reads. Stop a batch before read nine, count timeouts, enforce eight researcher turns independently across rounds and reach export only with sufficient or partial evidence |
 | Evidence | A BTC quote leaves ETH outstanding. A profile alone cannot prove a quote. Missing names force pass. Repeated fields preserve the selected value's timestamp. Resume retains receipt identifiers |
 | Intent | Ignore injected actions and paths. Comparison permits export only, note-only permits no watch save, mixed goals retain exclusions. Check action order and generated IDs |
 | Analyst brief | Brief facts equal the projected notes for that source. A quoted source with no model brief still gets a `pass` brief. Each `watch` brief matches one `watchlist_add`. A `pass` brief has none. A successful payload keeps the `symbol` and `name` it returned. Prose digits are left as the model wrote them |

@@ -1,6 +1,6 @@
 # Graph
 
-Owner: agents, state, routing, and approval. Last updated: 2026-12-26.
+Owner: agents, state, routing, and approval. Last updated: 2026-12-27.
 
 ## Nodes
 
@@ -33,7 +33,7 @@ flowchart TD
   actor -->|finished| endNode
 ```
 
-Implement edges in `hermes.graph.routing` as functions of state. When `error` is set, route to END. `HERMES_MAX_RESEARCH_ROUNDS` counts researcher entries, including the first (default two). Across all rounds use the checkpointed `read_limit` from the standard or deep configuration (default eight or twelve reads, respectively) and separately at most eight researcher model turns. Planner and analyst retain their own schema retries. Writes use only the final approved list and consume neither research budget.
+Implement edges in `hermes.graph.routing` as functions of state. When `error` is set, route to END. `HERMES_MAX_RESEARCH_ROUNDS` counts researcher entries, including the first (default two). Across all rounds use the checkpointed `read_limit` from the standard or deep configuration (default eight or twenty reads, respectively) and separately at most eight researcher model turns. Planner and analyst retain their own schema retries. Writes use only the final approved list and consume neither research budget.
 
 Out-of-scope plans end after the planner. The planner fills `analysis.summary` with the refusal, leaves `briefs`, `candidates` and `actions` empty, and proposes no export.
 
@@ -47,9 +47,11 @@ class PlanStep(BaseModel):
     asset: str | None = None
     objective: str
     tool_names: list[str] = []
-    status: Literal["pending", "done", "skipped"] = "pending"
+    status: Literal["pending", "done", "skipped", "failed"] = "pending"
 
 class Plan(BaseModel):
+    intent: Literal["research", "price", "discovery"] | None = None
+    company_query: str | None = None
     topics: list[Topic] = []
     verify_identity: bool = False
     news_query: str | None = None
@@ -159,6 +161,8 @@ class Article(BaseModel):
     recent: bool
 
 class Analysis(BaseModel):
+    research_quality: Literal["complete", "partial", "insufficient_evidence"] | None = None
+    quality_reasons: list[str] = []
     findings: list[Finding] = []
     articles: list[Article] = []
     limitations: list[str] | None = None
@@ -202,17 +206,29 @@ Parent state channels:
 
 ### Planner
 
+The planner decides whether the goal is in scope and which asset or company to research. Python fills missing intent, core topics and named-asset tools. Substantive goals become research. A named asset with no research topics is price-only. Discovery still requires a search, supported upstream lookup or explicit watchlist review. Price requires a named market lookup. Validate public identifiers, add missing core topics and include requested comparison and valuation. For uncertain stocks require a public issuer or ticker from the goal in `company_query` or `news_query`. Ensure both Yahoo discovery and a planned web listing check fit before accepting the plan. Do not fail an otherwise usable plan solely because intent, topics or tool lists were omitted.
+
 Select research objectives in `topics` from context, catalyst, risk, monitor, valuation, comparison and news. Use empty topics and no news query for price-only work. For nonempty topics or a news query always include context, catalyst, risk, monitor and news. Require a public query when named assets cannot supply one. Use only public identifiers in the query. Reserve internal step IDs `background`, `recent-news`, `primary` and `events`. For uncertain listings set `verify_identity` and plan a public issuer or exchange lookup with `search_web`. A saved thesis review requests comparison, without save intent.
 
 Structured output: `Plan`. Use at most five steps with read-allowlisted tools. Set `in_scope` false only for a wholly unsupported goal. Keep supported work and list excluded requests in `exclusions` for mixed goals. Set `save_requested` only for explicit watchlist intent and `note_requested` only for an explicit separate note. Neither implies the other. On schema failure retry once with the validation error in a human message, then set `error` and end.
 
 Use unique step IDs, one watchlist step and one step per named asset. Set `asset` to the requested crypto ID or uppercase equity symbol; leave it null for general lookups. A named crypto step includes `crypto_quote` and `crypto_profile`; an equity step includes `equity_quote`, `equity_profile`, and `equity_snapshot`. For discovery, bind the selected search identifier before its first asset lookup. Never infer a missing identifier from prose in Python.
 
+Python inserts a missing `watchlist_list` step in a nonempty plan with room under the five-step limit. Strip redundant watchlist reads from later steps, retaining their other tools. This read never grants save intent. For a named crypto step Python adds `crypto_quote` and `crypto_profile`; for a named equity step it adds `equity_quote`, `equity_profile` and `equity_snapshot`.
+
 For a refusal Python clears both request flags, empties `steps`, and creates no actions.
 
 ### Researcher
 
-Reject mismatched returned crypto IDs and equity tickers during projection and record an identity conflict. Keep prior watchlist criteria and risks in checked brief data for update previews. After core reads and exact membership checks, try one background search per subject missing profile text, reserving room for news. Use the individual asset identifier for mixed requests. Deep runs also try primary-source and event queries after news within budget. This extra lookup cannot satisfy listing verification. Then dispatch the planned news query using `search_web(news=True)` within the same budget. Count and deduplicate this read like other searches. Retry outstanding news on retryable failure within existing limits. Preserve title and publication date with each web excerpt.
+For company discovery Python dispatches `equity_search` and a listing query before market reads. Match a unique normalized Yahoo issuer name, short name or ticker with exchange metadata. Use the symbol and exchange for a single candidate and a shorter company ticker query on fallback. Resolve ambiguous candidates only through planned listing excerpts linking issuer and ticker. For a brand absent from Yahoo names, require listing evidence for both the requested brand and issuer with the same symbol. Leave unresolved candidates unquoted. A watch still requires the independent listing check below.
+
+For one unresolved candidate allow a provisional snapshot. Only the ticker and returned short name enter the researcher receipt. Hold snapshot fields in memory until identity resolution in that round. Otherwise discard them and exclude the attempt from planned coverage, analyst evidence and write eligibility. Count provisional and confirmed requests separately. For unresolved company queries allow the researcher to reformulate planned listing searches using only text search. Cap these follow-ups at two reads per round within the existing budgets, reserving two reads for background and news. Python controls market calls. Keep background, news and deep lookups available even if identity remains unresolved.
+
+Store the provider channel on each attempt and tool span. Track DuckDuckGo, Yahoo and Tavily text and news independently. Separate Yahoo web, discovery and market data. After two consecutive matching timeouts, rate limits, access challenges or upstream failures in a channel, skip it across batches and rounds. Success, empty results and missing records break that streak. For planned and automatic searches try configured Tavily or otherwise Yahoo after DuckDuckGo fails, charging each attempt. Reserve reads for unattempted named market keys and news. Stop asking for model turns when all outstanding channels are blocked.
+
+Reject mismatched returned crypto IDs and equity tickers during projection and record an identity conflict. Keep prior watchlist criteria and risks in checked brief data for update previews. After the watchlist read, Python fetches quote, profile and snapshot for each named asset before optional model turns. After those core reads and exact membership checks, look up background for each subject missing profile text, using the individual identifier for mixed requests. Then search for news using `search_web(news=True)` on research runs. Price-only lookups skip news. Deep runs seek primary sources and upcoming events only after the core snapshot exists. Skip the researcher model loop for named-asset work once planned keys are no longer outstanding. Keep the model loop for discovery, unresolved company listings and retryable gaps. Automatic searches cannot satisfy listing verification. Preserve title and publication date with each excerpt.
+
+Deep research reserves two provider attempts per automatic search before optional reads. Preserve core reads and give later topics a chance under smaller saved limits. Use different fallback terms for company filings, earnings and events or crypto documentation and upgrades. Include launch schedules for aerospace subjects identified in profiles or background excerpts. After all topics have had a turn, deep runs may spend spare reads on one fresh formulation per empty search, including provider fallback when capacity remains. Count every dispatch and respect blocked channels. Continue to retry outstanding news on retryable failure within existing limits.
 
 Bind the read-only tools to the chat model. Python writes the notes. There is no second model call to transcribe tool payloads. Python does not invent a `coin_id` or a symbol to pass as a tool argument.
 
@@ -234,7 +250,7 @@ Skip a previously successful request for the same step, tool and normalized argu
 
 After the loop, emit `tool={name} code=not_called` once per outstanding planned key. This is a researcher gap, not a server error. A later attempt closes only that key's gap for routing, leaving its history intact.
 
-A step with planned reads is `done` only when every planned key was attempted, otherwise `skipped`. Without planned reads require a non-marker fact for the step. `done` indicates coverage, not success.
+Mark a step `done` only when all planned keys succeeded or a step without keys supplied a non-marker fact. Mark an unresolved attempted step `failed` and untouched work `skipped`. Unresolved equity discovery fails the identity step.
 
 A later round starts a new message list with the system prompt, goal, plan, unresolved keys and stored compact receipts, never raw payloads.
 
@@ -249,6 +265,7 @@ Project notes in code, with `kind="fact"` unless noted:
 Keep the producing tool, request key, returned identifiers (`coin_id`, `symbol`, `name` or `short_name`), field and original `as_of` on each relevant note. Never substitute retrieval time for missing `as_of`. For repeated fields within a source use the last non-null observation in dispatch order with its own timestamp. Keep previous notes for audit.
 
 - Each non-null quote, profile, or snapshot scalar becomes one note. The claim is `{field}={json.dumps(value)}`. When the payload includes `as_of`, append ` as_of={iso}`. Crypto sources are `coingecko:{coin_id}`. Equity sources are `yahoo:{symbol}`. Join `categories` with `, ` before encoding. Coin `description` and equity `summary` each become one fact note whose claim is the truncated text. Those two fields are not `SnapshotFact` fields.
+- Each `equity_search` match becomes a candidate note with issuer, symbol and exchange at `equity_search:{symbol}`.
 - Each `crypto_search` match becomes one fact note. The claim is `coin_id={coin_id} symbol={symbol} name={name}`. The source is `crypto_search:{coin_id}`.
 - Each search result becomes one fact note. The claim is the snippet, already capped at 500 characters. The source is the URL.
 - `watchlist_list` writes one fact per item, source `watchlist:{asset_type}:{symbol}` with uppercase symbol, claim `thesis={thesis}` and stored `coin_id` metadata. Record coverage (`keys`, `has_more`) at `watchlist:list` even for empty results. After market reads, Python batches unresolved tickers from a partial or failed first page into one exact `keys` read when budget permits. Reuse coverage on retry; never treat an unqueried key as absent.
@@ -258,9 +275,13 @@ Code does not emit `kind="inference"`. Inferences stay in the summary and `confi
 
 ### Analyst
 
-Answer the original goal in the summary without workflow or save decisions. Request cited context per subject even for web-only evidence. Explain products, customers and revenue or network users and token utility. Tie catalysts and risks to observable milestones. Check context for each subject independently. Require a web citation or provider description for background. Fall back to an available profile for each omitted subject. When the analyst omits a description, use up to 300 characters of the provider profile. Supply cited findings independent of watch candidate fields. Flag uncertain identities in `identity_conflicts` by source ID and prevent affected proposals. Compare current evidence to prior saved assumptions when relevant.
+Before invoking the model, require a substantive market field, a usable attributed excerpt or evidence answering an explicit discovery request. Attempt markers, unrelated watchlist entries, empty excerpts and bare ticker metadata cannot support investment research. If evidence is insufficient, set `research_quality=insufficient_evidence`, produce deterministic diagnostics, set an error and end before the actor.
 
-Reject workflow disclosures in the summary using the existing schema correction attempt. Associate findings by provider ID, unambiguous symbol or the sole subject. Request distinct conditional bull and bear arguments per subject with impact and signal. Omit unsupported cases and explain the gap. Require event timing, impact and ISO dates supported by a cited excerpt including the year. Sort by date and reject ranges ending before the research date. Treat tentative dates as estimates. Keep undated signals under monitor.
+Check the remaining evidence against the intent, requested prices, verified identity, sourced topic coverage and material limitations. Remove unsupported private-status assertions. Confidence never determines quality. Keep the model summary when a brief has quote or profile facts, and keep the sourced snapshot. Put coverage gaps, including missing catalysts, risks, monitor points and news, in `limitations`. On deep runs also list a missing bull or bear case. Mark `partial` only when identity is unresolved and there is no usable snapshot, or when the plan expects market data and that data is missing. For `partial`, retain sourced findings and reasons, clear candidates and replace all proposals with a single manual export. A usable snapshot with stated gaps can still export after review. Only `complete` follows the normal proposal rules below. Legacy analyses and refusals may lack a grade.
+
+Answer the original goal in the summary without workflow or save decisions. Request a short foundational memo: summary, cited context per subject, recent developments, catalysts, risks and what to watch. Explain products, customers and revenue or network users and token utility. Tie catalysts and risks to observable milestones. Check context for each subject independently. Require a web citation or provider description for background. Fall back to an available profile for each omitted subject. When the analyst omits a description, use up to 300 characters of the provider profile. Supply cited findings independent of watch candidate fields. Flag uncertain identities in `identity_conflicts` by source ID and prevent affected proposals. Compare current evidence to prior saved assumptions when relevant. Include `deep` in the analyst human context.
+
+Reject workflow disclosures in the summary using the existing schema correction attempt. Associate findings by provider ID, unambiguous symbol or the sole subject. Standard research omits bull, bear and event findings. Deep research requests distinct conditional bull and bear arguments per subject with impact and signal, omits unsupported cases and explains the gap, and requires event timing, impact and ISO dates supported by a cited excerpt including the year. Sort events by date and reject ranges ending before the research date. Treat tentative dates as estimates. Keep undated signals under monitor.
 
 Classify sources in Python using maintained host and editorial rules. Labels describe provenance. Prefer official and reporting sources, label commentary and leave unknown hosts unclassified. Flag conflicting evidence, commentary-only and single non-official publisher support. When listing verification is required, require a planned excerpt with issuer, ticker and listing reference together. Automatic background, news and deep lookups cannot independently authorize a watch.
 
@@ -268,7 +289,7 @@ Check each finding against asset sources and HTTP(S) article URLs included in th
 
 Phase 9 includes remaining reads, researcher turns and rounds in the human context. The draft's `missing_evidence` lists unresolved planned reads as `tool:asset` identifiers. The checker retains authority over routing and gaps. Only benchmark traces capture each draft's source IDs, missing read IDs and research choice alongside the verified outcome.
 
-Request the prose schema above. The human message contains the goal, gaps, quote, profile and snapshot facts, and at most eight search excerpts with source metadata, taking one result per search group before filling remaining slots by source category, with at most five news excerpts. It excludes raw payloads and `attempt:` notes. Snippets and profiles can shape `summary` and `thesis` (`architecture.md`). Ask the model to label inferences and omit unknown numbers.
+Request the prose schema above. The human message contains the goal, `deep`, gaps, quote, profile and snapshot facts, and at most eight search excerpts with source metadata, taking one result per search group before filling remaining slots by source category, with at most five news excerpts. It excludes raw payloads and `attempt:` notes. Snippets and profiles can shape `summary` and `thesis` (`architecture.md`). Ask the model to label inferences and omit unknown numbers.
 
 `what_it_is` is one sentence from the profile notes, at most 300 characters. `disposition` is `watch` only when `plan.save_requested` is true. Otherwise it is `pass`. `flip_if` is one sentence, at most 300 characters. `confidence_basis` is one sentence, at most 300 characters, naming which of the quote, profile, and snapshot notes were present and which were missing. A `watch` brief has a non-empty `thesis` and `entry_criteria` and 1..8 `risks`. A `pass` brief sets `thesis` and `entry_criteria` to null and `risks` to `[]`. Request note content only for `note_requested`. Never request an export body or path.
 
@@ -282,7 +303,7 @@ The checker then runs in this node. It does not call the model.
 - Match uppercase symbol and type, plus coin ID for crypto. Set `already_watched` true and copy `prior_thesis` only for a match. Confirmed absence is false; a different coin at that ticker is false with a conflict gap. An unchecked key is null with a gap. Never copy another coin's thesis.
 - With no profile description or summary note, set `what_it_is` to `unknown`.
 - The draft must explicitly supply `thesis`, `risks` and `entry_criteria` even for passes. Missing fields use the existing schema correction attempt. Demote to `pass` unless watchlist intent is present, a positive finite price exists from the matching quote tool for this source (including crypto `coin_id` where applicable), and the candidate fields meet `watchlist_add` constraints. A profile or snapshot alone cannot replace a failed quote. Clear thesis, risks and entry criteria on demotion.
-- Force `needs_more_research` false unless a round, a read and a researcher turn remain and at least one planned key is unattempted or its latest attempt returned `rate_limited`, `timeout`, `upstream` or `not_found`. A later success closes that key's retry condition.
+- Force `needs_more_research` false unless a round, a read and a researcher turn remain and at least one planned key is unattempted or its latest attempt returned `rate_limited`, `timeout`, `upstream` or `not_found`, or a visible `access_challenge`. Require an available provider. A later success closes that key's retry condition.
 - The checker does not verify or remove digits in `summary`, `thesis`, `risks`, `entry_criteria`, `flip_if`, `what_it_is`, or `confidence_basis`.
 - Rebuild `candidates` from the surviving `watch` briefs on `asset_type`, `symbol`, `name`, `thesis`, `risks`, `entry_criteria`, `flip_if`, and `confidence`. A `pass` adds no candidate.
 - Preserve plan exclusions as gaps. Build actions from scratch: one `watchlist_add` per surviving candidate in brief order, using its checked fields and the corresponding crypto quote's `coin_id` (omit for equity). Only when `note_requested`, append one `note_save` from valid note content or record a missing/invalid note gap. Append exactly one `export_markdown` last with the supplied title or `Hermes research`. Python sets `source_run_id` and `action_id` in every tool's arguments and the same action ID on the proposal. Only the actor supplies the export body.
@@ -300,7 +321,7 @@ One actor, one phase per invocation. Return state and wait for a synchronous dur
 
 The write allowlist in `mcp_runtime.py` is the source of truth for interrupts. MCP `readOnlyHint` and `destructiveHint` annotations may be set on the servers as documentation. A missing annotation does not skip approval, and a read-only annotation does not authorize a write-allowlist tool.
 
-Default off. CLI `--yes` explicitly enables auto-approval. On HTTP start an explicit `auto_approve` wins over `HERMES_AUTO_APPROVE`, including false. Otherwise use the environment default at start only. A CLI decision uses the ID shown to the operator; HTTP checks both ID and tool (`ui.md`). Never apply a decision to the next proposal.
+Default off. CLI `--yes` enables auto-approval for complete research. Partial exports interrupt even on automatic start or resume and require a manual decision. On HTTP start an explicit `auto_approve` wins over `HERMES_AUTO_APPROVE`, including false. Otherwise use the environment default at start only. A CLI decision uses the ID shown to the operator; HTTP checks both ID and tool (`ui.md`). Never apply a decision to the next proposal.
 
 ## Prompts
 

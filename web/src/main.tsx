@@ -55,7 +55,7 @@ function Composer({ start, busy, developer, draft, setDraft }: {
           if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) e.currentTarget.form?.requestSubmit()
         }}/>
       <div className="toolbar">
-        <label title="Use up to 12 reads to check primary sources and upcoming dates">
+        <label title="Check primary sources and upcoming dates with up to 20 reads by default">
           <input type="checkbox" role="switch" checked={deep} onChange={e => setDraft({ ...draft, deep: e.target.checked })} disabled={busy}/>
           Deep research
         </label>
@@ -130,7 +130,7 @@ function App() {
   function card(row: Run) {
     return <button key={row.id} className="card" aria-current={row.id === run?.id} onClick={() => open(row.id)}>
       <span className={`status ${row.stage}`}>
-        {developer ? labels[row.stage] : statusText(row)}
+        {developer && !row.research_quality ? labels[row.stage] : statusText(row)}
         {developer && row.stage === 'queued' && ` · ${row.queue_position}`}
       </span>
       <span>{row.goal}</span>
@@ -139,9 +139,9 @@ function App() {
   const newRun = <button className="launch new" onClick={() => open(null)}>
     <span className="launch-icon"><Icon name="plus"/></span>New research
   </button>
-  function research(goal: string) {
+  function research(goal: string, deep = false) {
     if (draft.goal && draft.goal !== goal && !window.confirm('Replace your current draft with this research goal?')) return
-    setDraft({ goal, auto: false, deep: false })
+    setDraft({ goal, auto: false, deep })
     open(null)
   }
   const pages = developer ? ['Watchlist','Operations','Evaluations'] : ['Watchlist','Agent report']
@@ -213,7 +213,7 @@ function App() {
       </aside>
       <main>
         <div hidden={!!run}><Composer start={start} busy={state.busy} developer={developer} draft={draft} setDraft={setDraft}/></div>
-        {!dashboard && !board && run && <Detail board={showBoard} edit={() => research(run.goal)} initialTrace={traceId === run.id} key={run.id} {...state} run={run} developer={developer}/>}
+        {!dashboard && !board && run && <Detail board={showBoard} edit={() => research(run.goal, run.deep)} initialTrace={traceId === run.id} key={run.id} {...state} run={run} developer={developer}/>}
       </main>
     </div>
   </>

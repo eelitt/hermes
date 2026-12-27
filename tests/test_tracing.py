@@ -30,6 +30,49 @@ def measured(message: AIMessage) -> AIMessage:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "fields,correction",
+    [
+        ({}, "missing_intent"),
+        ({"intent": None}, "missing_intent"),
+        ({"intent": "price"}, "incorrect_intent"),
+        ({"intent": "discovery"}, "incorrect_intent"),
+        ({"intent": "research"}, None),
+    ],
+)
+async def test_explicit_research_repairs_intent(trace: Trace, fields: dict, correction: str | None):
+    from hermes.graph.routing import EQUITY
+    from hermes.mcp_runtime import READ_TOOLS
+
+    step = dict(id="stock", objective="Check market", asset="spcx", tool_names=list(EQUITY))
+    model = FakeChatModel([reply(in_scope=True, steps=[step], **fields)])
+    with trace.activate(), node("planner"):
+        update = await planner(
+            cast(State, {"goal": "research spacex (spcx)."}), model, list(READ_TOOLS)
+        )
+    assert model.schema and "intent" in model.schema.model_json_schema()["required"]
+    plan = update["plan"]
+    assert type(plan) is Plan and plan.intent == "research"
+    assert plan.topics == ["context", "catalyst", "risk", "monitor", "news"]
+    assert plan.steps[1].asset == "SPCX" and plan.news_query == "SPCX"
+    assert not plan.save_requested and not plan.note_requested
+    assert len(model.calls) == 1
+    attempt = json.loads(trace.path.read_text())["nodes"][0]
+    assert attempt.get("intent_correction") == correction and not attempt["schema_error"]
+
+
+@pytest.mark.asyncio
+async def test_missing_intent_without_research_request_still_retries(trace: Trace):
+    step = dict(id="list", objective="Review", tool_names=["watchlist_list"])
+    model = FakeChatModel([reply(in_scope=True, steps=[step])])
+    with trace.activate(), node("planner"):
+        update = await planner(cast(State, {"goal": "Show watchlist"}), model, ["watchlist_list"])
+    assert not trace.data["nodes"][0].get("schema_error")
+    assert update["plan"].intent == "discovery" and not update["plan"].topics
+    assert len(model.calls) == 1
+
+
+@pytest.mark.asyncio
 async def test_retry_and_resume(trace: Trace) -> None:
     texts = [
         prompts.planner(["watchlist_list"]),

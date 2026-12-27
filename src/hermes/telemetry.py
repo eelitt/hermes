@@ -128,6 +128,8 @@ def emit(data: dict, span: dict, settings: Settings) -> None:
             "invalid_input",
             "not_found",
             "rate_limited",
+            "empty_results",
+            "access_challenge",
             "disallowed",
         ):
             attrs["error.type"] = span["error_code"]

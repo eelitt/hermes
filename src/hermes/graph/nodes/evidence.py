@@ -22,7 +22,7 @@ def gap(key: Key, code: str) -> ResearchNote:
 def _receipt(tool: str, code: str, data: dict, args: dict) -> str:
     result: dict = {"tool": tool, "code": code}
     entries = []
-    if tool == "crypto_search":
+    if tool in ("crypto_search", "equity_search"):
         entries = data.get("matches", [])
         result["query"] = str(args.get("query", ""))[:60]
         result["match_count"] = len(entries)
@@ -48,6 +48,14 @@ def project(key: Key, args: dict, envelope: dict) -> list[ResearchNote]:
         code = "identity_conflict"
     if code == "ok" and asset and tool in CRYPTO and data.get("coin_id") != asset:
         code = "identity_conflict"
+    if (
+        code == "ok"
+        and tool == "search_web"
+        and not any((row.get("snippet") or "").strip() for row in data.get("results", []))
+    ):
+        code = "empty_results"
+    if code == "ok" and data.get("matches") == []:
+        code = "empty_results"
     marker = gap(key, code)
     marker.metadata = {
         "step_id": step,
@@ -107,6 +115,13 @@ def project(key: Key, args: dict, envelope: dict) -> list[ResearchNote]:
         fact(
             "watchlist:list", "Watchlist coverage", keys=args.get("keys"), has_more=data["has_more"]
         )
+    elif tool == "equity_search":
+        for row in data["matches"]:
+            fact(
+                f"equity_search:{row['symbol']}",
+                f"{row['name']} ({row['symbol']}, {row['exchange']})",
+                **row,
+            )
     elif tool == "crypto_search":
         for row in data["matches"]:
             fact(

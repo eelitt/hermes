@@ -38,7 +38,10 @@ async def test_shared_adapter_routes_overlapping_reads(
         async def run(thread_id: str) -> dict:
             step = {"id": "list", "objective": "review", "tool_names": ["watchlist_list"]}
             model = FakeChatModel(
-                [reply(in_scope=True, steps=[step]), reply(summary="Watchlist", briefs=[])]
+                [
+                    reply(in_scope=True, intent="discovery", steps=[step]),
+                    reply(summary="Watchlist", briefs=[]),
+                ]
             )
             graph = build_graph(tools, model=model)
             return await graph.ainvoke(

@@ -96,6 +96,7 @@ def timeline(data: dict) -> dict:
         id=data["id"],
         trace_id=data.get("trace_id"),
         status=data["status"],
+        research_quality=data.get("research_quality"),
         model=data["llm"]["model"],
         started_at=start,
         elapsed_ms=elapsed,

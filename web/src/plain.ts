@@ -36,6 +36,7 @@ const tools: Record<string, string> = {
   crypto_quote: 'Looking up the price',
   crypto_profile: 'Reading the coin profile',
   crypto_search: 'Searching for matching coins',
+  equity_search: 'Checking the company and ticker',
   equity_quote: 'Looking up the stock price',
   equity_profile: 'Reading the company profile',
   equity_snapshot: 'Checking the latest snapshot',
@@ -75,6 +76,7 @@ export function activity(progress: Progress | null, run: Run): string {
 }
 
 export function outcome(run: Run) {
+  if (run.research_quality === 'insufficient_evidence') return run.analysis?.summary || 'Insufficient evidence.'
   const { stage, error, plan } = run
   if (plan?.in_scope === false) return plan.refusal_reason || 'This request is outside the research scope.'
   if (stage === 'cancelled') return 'This run was cancelled. Any completed saves and exports remain in place.'
@@ -93,6 +95,8 @@ export function outcome(run: Run) {
 }
 
 export function statusText(run: Run) {
+  if (run.research_quality === 'insufficient_evidence') return 'Research unsuccessful'
+  if (run.research_quality === 'partial' && run.stage === 'done') return 'Partial research'
   if (run.plan?.in_scope === false) return 'Outside research scope'
   if (run.stage === 'queued') return 'Queued · Position ' + run.queue_position
   return friendly[run.stage]

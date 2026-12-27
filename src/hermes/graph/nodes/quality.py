@@ -46,7 +46,7 @@ def category(host: str, url: str, title: str) -> str:
 
 
 def listing(
-    notes: list[ResearchNote], symbol: str, name: str, articles: dict[str, Article]
+    notes: list[ResearchNote], symbol: str, name: str, articles: dict[str, Article] | set[str]
 ) -> bool:
     # A ticker, issuer and listing reference must occur in the same planned excerpt.
     words = [
@@ -71,7 +71,7 @@ def listing(
             and all(re.search(rf"\b{re.escape(w)}\b", text) for w in words[:2])
             and re.search(r"\b(nasdaq|nyse|lse|tsx|listed|trading symbol|ticker|exchange)\b", text)
             and not re.search(
-                r"\b(not listed|unlisted|delisted|private company|"
+                r"\b(not listed|unlisted|delisted|private company|privately held|"
                 r"proposed|rumored|expected to list)\b",
                 text,
             )

@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 
 import pytest
-from fakes import FakeChatModel, batch, reply
+from fakes import FakeChatModel, batch, reply, research_findings
 from test_api import AUTH, api
 from typer.testing import CliRunner
 
@@ -33,6 +33,7 @@ def fake(name: str, task: dict) -> FakeChatModel:
     calls = []
     briefs = []
     save = bool(task["expected_watchlist"])
+    discovery = False
     for source in task["expected_sources"]:
         discovery = source == "$selected"
         if discovery:
@@ -67,13 +68,16 @@ def fake(name: str, task: dict) -> FakeChatModel:
         [
             reply(
                 in_scope=True,
+                intent="discovery" if discovery else "research",
+                topics=[] if discovery else ["risk"],
                 steps=steps,
                 save_requested=save,
                 note_requested=task.get("expect_note", False),
             ),
-            batch(*calls),
+            *([batch(*calls)] if discovery else []),
             reply(
                 summary="private",
+                findings=[] if discovery else research_findings(task["expected_sources"]),
                 briefs=briefs,
                 note=dict(title="Research", body_markdown="OK", tags=[]),
             ),

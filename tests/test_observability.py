@@ -251,7 +251,7 @@ async def test_history_isolation(settings: Settings, monkeypatch: pytest.MonkeyP
             assert tasks["demo-recovery"]["passed"] and not before["demo-recovery"]["passed"]
             view = (await client.get("/runs/demo/trace")).json()
             assert view["history_incomplete"] and view["status"] == "completed"
-            assert view["usage"]["prompt_tokens"] == 700
+            assert view["usage"]["prompt_tokens"] == 600
             assert "private" not in json.dumps(view)
             assert (await client.get("/observability/metrics")).json()["terminal"] == 2
     (backup,) = (root / "runs").glob("demo.*.corrupt")

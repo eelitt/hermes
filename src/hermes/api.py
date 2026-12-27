@@ -131,6 +131,8 @@ class Operator:
                 "finished_at",
                 "plan",
                 "analysis",
+                "research_quality",
+                "quality_reasons",
                 "actions",
                 "artifact_path",
                 "error",
@@ -140,6 +142,33 @@ class Operator:
                 "checker",
             )
         }
+        analysis = data.get("analysis") or {}
+        if analysis.get("research_quality"):
+            result.update(
+                research_quality=analysis["research_quality"],
+                quality_reasons=analysis.get("quality_reasons", []),
+            )
+        elif (
+            status == "completed"
+            and analysis
+            and (data.get("plan") or {}).get("in_scope")
+            and not analysis.get("briefs")
+            and not analysis.get("findings")
+            and any(n.get("tool") == "search_web" and n.get("kind") == "gap" for n in data["notes"])
+            and not any(
+                n.get("kind") == "fact" and not n["source"].startswith(("attempt:", "watchlist:"))
+                for n in data["notes"]
+            )
+        ):
+            # Suppress unsupported conclusions without changing saved reports.
+            result.update(
+                research_quality="insufficient_evidence",
+                quality_reasons=["Web search failed", "No usable market data"],
+                analysis={
+                    **analysis,
+                    "summary": "No sources support the conclusion in this historical report.",
+                },
+            )
         result.update(
             status=status,
             stage=stage,

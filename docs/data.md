@@ -1,6 +1,6 @@
 # Data
 
-Owner: SQLite schema, checkpoints, traces, and export format. Last updated: 2026-12-26.
+Owner: SQLite schema, checkpoints, traces, and export format. Last updated: 2026-12-27.
 
 ## Files
 
@@ -104,6 +104,10 @@ Use a strict `JsonPlusSerializer` with the graph payload classes explicitly allo
 
 ## Trace
 
+For provisional equity snapshots store only `provisional_symbol` and `short_name` in the successful tool payload. Numeric previews must never show an unresolved candidate's metrics. Verified fields can enter research notes after confirmation.
+
+Copy checked `research_quality` and `quality_reasons` to the run snapshot. Older traces may omit both. Record the provider channel and sanitized error category on read spans without raw exception messages.
+
 Phase 8.1 adds optional fields to version 2. `history_incomplete` marks a rebuilt trace. `usage_baseline` holds the surviving run-row counts before new calls, which are added once. A missing model identity is shown as unknown. Leave missing counts null. If the provider supplies raw usage, require each raw count before accepting the normalized value, including explicit zero. Otherwise use available normalized usage. An actual charge remains valid with partial usage. Estimates require both counts.
 
 `cost.coverage_incomplete` means the invocation denominator is unavailable for legacy or rebuilt history. Retain legacy node flags in `usage_incomplete`. Timelines expose `known_active_ms` for measured segments and `timing_incomplete` for unknown durations or missing history. Leave `active_ms` null when partial. Recovered approval waits require the original interrupt start and checkpointed decision time. Leave the duration unknown when either is missing.
@@ -196,6 +200,8 @@ The SSE `progress` payload in `ui.md` uses these same `event` strings. Stderr fo
 
 ## Export markdown
 
+Mark partial exports immediately below the title and list quality reasons before the goal. Insufficient evidence has no export. Existing frozen bodies remain byte-stable.
+
 `export_markdown` requires these headings, in order:
 
 ```markdown
@@ -223,7 +229,7 @@ When `briefs` is not empty, `## Evidence` has one `### {symbol}` block per brief
 
 `## Candidates` includes only proposed watches, in brief order, with symbol, reassessment condition, confidence, thesis, risks and entry criteria. If none qualify, state that no changes are proposed.
 
-Include evidence categories, warnings, bull and bear cases with observable signals, dated upcoming events with timing labels and reported versus inferred claims. Interactive baseline comparisons stay local and outside frozen Markdown. Append cited non-risk findings and article references to `## Evidence`. Include analytical risks under `## Risks` regardless of candidate disposition, alongside any watch-specific risks. Use readable save names and states for prior actions and plain-language limitations under `## Gaps`. Preserve the exact frozen export for approval and recovery. Historical files are unchanged.
+Include evidence categories, warnings, cited recent developments, catalysts, risks and monitoring points, and reported versus inferred claims. When the analysis includes them, also write bull and bear cases with observable signals and dated upcoming events with timing labels. Interactive baseline comparisons stay local and outside frozen Markdown. Append cited non-risk findings and article references to `## Evidence`. Include analytical risks under `## Risks` regardless of candidate disposition, alongside any watch-specific risks. Use readable save names and states for prior actions and plain-language limitations under `## Gaps`. Preserve the exact frozen export for approval and recovery. Historical files are unchanged.
 
 ## Privacy
 

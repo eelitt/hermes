@@ -1,11 +1,32 @@
+import re
 from typing import Any
 
 from langchain_core.messages import HumanMessage, SystemMessage
+from pydantic import ConfigDict, Field, model_validator
 
 from hermes.graph import prompts
 from hermes.graph.routing import CRYPTO, EQUITY
-from hermes.graph.state import Analysis, Plan, ProposedAction, State
+from hermes.graph.state import Analysis, Intent, Plan, PlanStep, ProposedAction, State
 from hermes.llm import PlanError, structured
+from hermes.mcp_runtime import UPSTREAM_READS
+from hermes.tracing import intent_corrected
+
+
+class PlannerOutput(Plan):
+    """Require the field from the provider without changing saved Plan records."""
+
+    model_config = ConfigDict(title="Plan")
+    intent: Intent | None = Field(
+        description="Required for in-scope goals. Null only for refusals."
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def handle_omission(cls, value: Any) -> Any:
+        # Some providers omit required fields. Only the goal-aware checker can repair this.
+        if isinstance(value, dict) and "intent" not in value:
+            return {**value, "intent": None}
+        return value
 
 
 def export_action(run_id: str, index: int, title: str | None = None) -> ProposedAction:
@@ -24,44 +45,186 @@ async def planner(state: State, model: Any, reads: list[str]) -> dict:
     def check(plan: Plan) -> None:
         if not plan.in_scope:
             return
-        if plan.topics or plan.news_query:
+        # The researcher always reads the watchlist first, independently of save intent.
+        watch = "watchlist_list"
+        watch_steps = [step for step in plan.steps if watch in step.tool_names]
+        if not watch_steps:
+            if not plan.steps or len(plan.steps) >= 5:
+                raise PlanError("watchlist_step", "Include one watchlist_list step")
+            ids = {step.id for step in plan.steps}
+            key = "watchlist"
+            while key in ids:
+                key += "-list"
+            plan.steps.insert(
+                0, PlanStep(id=key, objective="Check existing watches", tool_names=[watch])
+            )
+        for step in watch_steps[1:]:
+            step.tool_names = [name for name in step.tool_names if name != watch]
+            if not step.tool_names and step.asset is None:
+                plan.steps.remove(step)
+        goal = state["goal"]
+        tickers = set(re.findall(r"\b[A-Z][A-Z0-9.-]*\b", goal))
+        parenthesized = {
+            s.upper() for s in re.findall(r"\(\s*([a-zA-Z][a-zA-Z0-9.-]{0,9})\s*\)", goal)
+        }
+        tickers.update(parenthesized)
+        substantive = re.search(
+            r"\b(research|analy[sz]e|analysis|compare|valuations?|catalysts?|background|"
+            r"outlook|fundamentals|earnings|recent news|investment thesis|due diligence)\b",
+            goal,
+            re.I,
+        )
+        names_used = {n for s in plan.steps for n in s.tool_names}
+        if substantive and plan.intent != "research":
+            intent_corrected(missing=plan.intent is None)
+            plan.intent = "research"
+        if not plan.intent:
+            if any(step.asset for step in plan.steps):
+                plan.intent = "research" if plan.topics or plan.news_query else "price"
+            elif names_used.intersection({"crypto_search", "equity_search", *UPSTREAM_READS}) or (
+                names_used <= {"watchlist_list"} and "watchlist" in goal.lower()
+            ):
+                plan.intent = "discovery"
+            elif plan.company_query or plan.news_query or plan.topics:
+                plan.intent = "research"
+            else:
+                raise PlanError("missing_intent", "Specify research, price or discovery")
+        if plan.intent == "price":
+            plan.topics = []
+            plan.news_query = None
+            if not (plan.company_query or any(s.asset for s in plan.steps)):
+                raise PlanError(
+                    "incorrect_intent",
+                    "Price requires a named market lookup and no research topics",
+                )
+        for step in plan.steps:
+            if not step.asset:
+                continue
+            names = set(step.tool_names)
+            equity = bool(names.intersection(EQUITY)) or (
+                not names.intersection(CRYPTO)
+                and (step.asset != step.asset.lower() or step.asset.upper() in tickers)
+            )
+            if equity:
+                step.asset = step.asset.upper()
+            required = EQUITY if equity else CRYPTO
+            step.tool_names = list(dict.fromkeys([*step.tool_names, *required]))
+        names_used = {n for s in plan.steps for n in s.tool_names}
+        if len(parenthesized) == 1 and (plan.company_query or "equity_search" in names_used):
+            ticker = next(iter(parenthesized))
+            query = plan.company_query or plan.news_query or ticker
+            plan.company_query = (
+                re.sub(rf"\s*\(\s*{re.escape(ticker)}\s*\)$", "", query, flags=re.I).strip()
+                or ticker
+            )
+        for query in (plan.news_query, plan.company_query):
+            if query is not None and (
+                not re.fullmatch(r"[\w .&'()+,-]{1,160}", query)
+                or not any(c.isalnum() for c in query)
+                or re.search(
+                    r"\b(my|portfolio|watchlist|password|secret|api key|research|please)\b",
+                    query,
+                    re.I,
+                )
+            ):
+                raise PlanError("query", "Use only public names and symbols")
+        if plan.intent == "research" or plan.topics or plan.news_query:
             plan.topics = list(
                 dict.fromkeys(["context", *plan.topics, "catalyst", "risk", "monitor", "news"])
             )
             identifiers = " ".join(s.asset for s in plan.steps if s.asset)
-            plan.news_query = ((plan.news_query or "").strip() or identifiers)[:500] or None
+            plan.news_query = (
+                (plan.news_query or "").strip() or plan.company_query or identifiers
+            )[:500] or None
             if not plan.news_query:
                 raise PlanError("news_query", "Supply a public company or project search query")
-        if plan.verify_identity and not any("search_web" in s.tool_names for s in plan.steps):
-            raise PlanError("identity", "Include search_web to verify the listing")
+        if plan.intent == "research":
+            if "compar" in goal.lower() and "comparison" not in plan.topics:
+                plan.topics.append("comparison")
+            if "valuat" in goal.lower() and "valuation" not in plan.topics:
+                plan.topics.append("valuation")
+        if (
+            plan.intent == "discovery"
+            and not names_used.intersection({"crypto_search", "equity_search", *UPSTREAM_READS})
+            and not (names_used == {"watchlist_list"} and "watchlist" in goal.lower())
+        ):
+            raise PlanError("discovery", "Include a discovery tool")
+        uncertain = (
+            plan.verify_identity
+            or "equity_search" in names_used
+            or any(
+                set(EQUITY).intersection(s.tool_names)
+                and (not s.asset or (substantive and s.asset.upper() not in tickers))
+                for s in plan.steps
+            )
+            or bool(
+                re.search(r"\b(stock|shares?|equity|listing|ticker)\b", goal, re.I)
+                and not any(s.asset and s.asset.upper() in tickers for s in plan.steps)
+            )
+        )
+        if uncertain or plan.company_query:
+            query = plan.company_query or plan.news_query
+            if (
+                not query
+                or not re.search(r"[\w]", query)
+                or not re.search(rf"(?<!\w){re.escape(query.strip())}(?!\w)", goal, re.I)
+                or query.strip().casefold()
+                in {"stock", "shares", "equity", "ticker", "company", "listing"}
+            ):
+                raise PlanError(
+                    "company_query", "Provide the public issuer name or ticker from the request"
+                )
+            if "equity_search" not in reads or "search_web" not in reads:
+                raise PlanError(
+                    "identity", "Company research requires equity_search and search_web"
+                )
+            plan.company_query = re.sub(
+                r"\s+(?:stock|shares|ticker)$", "", query.strip(), flags=re.I
+            )
+            plan.verify_identity = True
+            plan.news_query = plan.company_query
+            for name in ("equity_search", "search_web"):
+                if name not in names_used:
+                    if len(plan.steps) >= 5:
+                        raise PlanError(
+                            "identity", "Reserve steps for equity_search and search_web"
+                        )
+                    plan.steps.append(
+                        PlanStep(id=name, objective="Verify issuer and listing", tool_names=[name])
+                    )
+        if (
+            plan.intent == "research"
+            and not any(s.asset for s in plan.steps)
+            and not plan.company_query
+            and not names_used.intersection({"crypto_search", *UPSTREAM_READS})
+        ):
+            if not plan.news_query or not any(
+                word.casefold() in goal.casefold() for word in plan.news_query.split()
+            ):
+                raise PlanError("news_query", "Identify a public subject from the request")
         ids = {step.id for step in plan.steps}
         if len(ids) != len(plan.steps) or ids.intersection(
             {"unplanned", "recent-news", "background", "events", "primary"}
         ):
             raise PlanError("step_ids", "Use unique, non-reserved step IDs")
-        if sum("watchlist_list" in step.tool_names for step in plan.steps) != 1:
-            raise PlanError("watchlist_step", "Include one watchlist_list step")
         for step in plan.steps:
             step.status = "pending"
             names = set(step.tool_names)
             if names.difference(reads):
                 raise PlanError("tool_allowlist", "Plan contains a tool outside the read allowlist")
-            if step.asset:
-                required = EQUITY if names.intersection(EQUITY) else CRYPTO
-                if not names.issuperset(required):
-                    raise PlanError("asset_tools", f"Named asset requires {required}")
-                if required == EQUITY:
-                    step.asset = step.asset.upper()
+            if step.asset and not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.-]{0,79}", step.asset):
+                raise PlanError("asset", "Supply a public ticker or project ID")
 
     try:
-        plan = await structured(
+        output = await structured(
             model,
-            Plan,
+            PlannerOutput,
             [SystemMessage(content=prompts.planner(reads)), HumanMessage(content=state["goal"])],
             check,
         )
     except ValueError as exc:
         return {"error": str(exc)}
+    plan = Plan.model_validate(output.model_dump())
     update: dict = {
         "plan": plan,
         "reads_used": 0,

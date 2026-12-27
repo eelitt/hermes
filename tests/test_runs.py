@@ -256,7 +256,7 @@ def test_interactive_cli(settings: Settings, monkeypatch: pytest.MonkeyPatch) ->
     assert "review (completed)" in resumed.stdout and "Server gap: edgar" in resumed.stdout
     assert (settings.data_dir / "exports" / "review.md").exists()
     saved = json.loads((settings.data_dir / "runs" / "review.json").read_bytes())
-    assert saved["deep"] and saved["read_limit"] == 12
+    assert saved["deep"] and saved["read_limit"] == 20
 
 
 @pytest.mark.asyncio
@@ -310,6 +310,7 @@ async def test_upstream_text_is_evidence_not_a_receipt(settings: Settings) -> No
         [
             reply(
                 in_scope=True,
+                intent="discovery",
                 steps=[
                     {"id": "list", "objective": "check", "tool_names": ["watchlist_list"]},
                     {"id": "repo", "objective": "find", "tool_names": [name]},

@@ -32,6 +32,7 @@ from hermes.graph.state import (
     WatchCandidate,
 )
 from hermes.llm import structured, validation_code
+from hermes.mcp_runtime import UPSTREAM_READS
 from hermes.tracing import benchmark_decision, checker_applied
 
 
@@ -72,6 +73,8 @@ def _evidence(notes: list[ResearchNote]) -> tuple[list[dict], dict[str, Article]
     ordinary = []
     for n in notes:
         if n.tool == "search_web" and n.kind == "fact" and not n.source.startswith("attempt:"):
+            if not n.claim.strip():
+                continue
             groups.setdefault((n.step_id, n.requested_asset), []).append(n)
         else:
             ordinary.append(n)
@@ -95,7 +98,7 @@ def _evidence(notes: list[ResearchNote]) -> tuple[list[dict], dict[str, Article]
             if snippets >= 8 or (note.metadata.get("news") and news >= 5):
                 continue
             article = _article(note)
-            if not article:
+            if not article or not note.claim.strip():
                 continue
             snippets += 1
             news += int(bool(note.metadata.get("news")))
@@ -143,6 +146,8 @@ def _findings(
     headlines = set()
     urls = set()
     for item in draft.findings:
+        if not state.get("deep") and item.topic in {"bull", "bear", "event"}:
+            continue
         if not item.text.strip() or not set(item.sources) <= valid:
             issues.append("A finding was omitted because its source could not be verified.")
             continue
@@ -214,9 +219,10 @@ def _findings(
                     )
                 else:
                     issues.append(f"No sourced introduction was available for {label}.")
-            missing = [side for side in ("bull", "bear") if side not in covered]
-            if missing:
-                issues.append(f"{label} lacks a supported {' and '.join(missing)} case.")
+            if state.get("deep"):
+                missing = [side for side in ("bull", "bear") if side not in covered]
+                if missing:
+                    issues.append(f"{label} lacks a supported {' and '.join(missing)} case.")
     used = {ref for item in findings for ref in item.sources}
     sources = [a for url, a in articles.items() if url in used]
     sources.sort(key=lambda a: a.published_at or "", reverse=True)
@@ -243,10 +249,6 @@ def _findings(
                 issues.append(f"Available evidence was insufficient to assess {labels[topic]}.")
     if plan.verify_identity and (not briefs or any(not b.identity_checked for b in briefs)):
         issues.insert(0, "The requested identity could not be cross-checked against web sources.")
-    if plan.exclusions:
-        issues.append(
-            "Parts of the request fell outside supported public equity and crypto research."
-        )
     if draft.identity_conflicts or any(n.code == "identity_conflict" for n in notes):
         issues.insert(
             0, "The ticker and issuer could not be matched. Verify the asset before relying on it."
@@ -278,13 +280,24 @@ def _findings(
         issues.append("Some planned market checks were not completed.")
     if not briefs:
         issues.insert(0, "No market snapshot could be confirmed.")
+    return findings, sources, list(dict.fromkeys(issues))
+
+
+def _workflow_limits(
+    state: State, draft: Draft, briefs: list[AssetBrief], issues: list[str]
+) -> None:
+    plan = state["plan"]
+    assert plan
+    if plan.exclusions:
+        issues.append(
+            "Parts of the request fell outside supported public equity and crypto research."
+        )
     if plan.save_requested and not any(b.disposition == "watch" for b in briefs):
         issues.append("No eligible watchlist save could be prepared from this evidence.")
     if plan.note_requested and (not isinstance(draft, DraftWithNote) or not draft.note):
         issues.append("The requested note could not be prepared.")
     if draft.gaps and not issues:
         issues.append("Some requested evidence could not be confirmed.")
-    return findings, sources, list(dict.fromkeys(issues))
 
 
 def _fallback(source: str, tools: tuple[str, ...], present: set[str]) -> BriefProse:
@@ -311,12 +324,112 @@ def _candidate(brief: AssetBrief, run_id: str, index: int) -> WatchAdd:
     )
 
 
+def _market(notes: list[ResearchNote]) -> bool:
+    if quality.priced(notes, "equity_quote", "price") or quality.priced(
+        notes, "crypto_quote", "price_usd"
+    ):
+        return True
+    fields = {*CRYPTO_FIELDS, *EQUITY_FIELDS, "description", "summary"} - {
+        "currency",
+        "price",
+        "price_usd",
+    }
+    return any(
+        n.tool in CRYPTO + EQUITY
+        and n.metadata.get("field") in fields
+        and str(n.metadata.get("value", "")).strip() not in ("", '""', "null", "[]")
+        for n in notes
+    )
+
+
+def _snapshot(notes: list[ResearchNote], briefs: list[AssetBrief]) -> bool:
+    return _market(notes) or any(
+        brief.facts or (brief.what_it_is.strip() and brief.what_it_is != "unknown")
+        for brief in briefs
+    )
+
+
+def _failure(state: State) -> Analysis | None:
+    plan, notes = state["plan"], state["notes"]
+    assert plan
+    if plan.intent == "discovery" and any(
+        n.step_id != "unplanned"
+        and n.kind == "fact"
+        and n.claim.strip()
+        and (
+            n.source.startswith(("crypto_search:", "equity_search:"))
+            or n.source in UPSTREAM_READS
+            or (
+                n.source.startswith("watchlist:")
+                and n.source != "watchlist:list"
+                and len(plan.steps) == 1
+            )
+        )
+        for n in notes
+    ):
+        return None
+    planned = [n for n in notes if n.step_id != "unplanned" or not plan.steps]
+    if plan.company_query:
+        planned = [
+            n
+            for n in planned
+            if n.tool != "search_web"
+            or plan.company_query.casefold()
+            in f"{n.metadata.get('title', '')} {n.claim}".casefold()
+        ]
+    if _market(planned) or _evidence(planned)[1]:
+        return None
+    reasons = []
+    if any(n.tool == "search_web" for n in notes):
+        reasons.append("Web search unavailable or returned no usable sources")
+    if plan.verify_identity:
+        reasons.append("Stock listing unconfirmed")
+    if any(n.code == "identity_conflict" for n in notes):
+        reasons.append("The ticker or asset identifier did not match.")
+    reasons.append("No usable market data")
+    summary = (
+        "Hermes could not verify the listing or retrieve sufficient company information "
+        f"for {plan.company_query}."
+        if plan.company_query
+        else "Hermes could not retrieve enough sourced evidence to answer this request."
+    )
+    return Analysis(
+        research_quality="insufficient_evidence",
+        quality_reasons=reasons,
+        summary=summary,
+        limitations=reasons,
+        briefs=[],
+        candidates=[],
+        actions=[],
+        needs_more_research=False,
+        gaps=[n.claim for n in notes if n.kind == "gap"],
+    )
+
+
+_PRIVATE = re.compile(
+    r"\b(privately|private[- ](?:company|firm|ownership)|(?:is|remains|still) private|"
+    r"unlisted|no publicly|not (?:a )?(?:public(?:ly)?|listed)|does not trade|"
+    r"no (?:stock|listing|public (?:shares|stock)))\b",
+    re.I,
+)
+
+
 def check(
     state: State, draft: Draft, settings: Settings, run_id: str
 ) -> tuple[Analysis, dict[str, str]]:
     plan = state["plan"]
     assert plan
     notes = state["notes"]
+    if failure := _failure(state):
+        return failure, {}
+    unsupported = bool(_PRIVATE.search(draft.model_dump_json()))
+    if unsupported:
+        draft = draft.model_copy(deep=True)
+        draft.summary = "Listing status requires independent confirmation."
+        draft.findings = [f for f in draft.findings if not _PRIVATE.search(f.model_dump_json())]
+        draft.briefs = [b for b in draft.briefs if not _PRIVATE.search(b.model_dump_json())]
+        draft.gaps = []
+        draft.export_title = "Hermes research"
     gaps = [*plan.exclusions, *draft.gaps]
     for note in notes:
         if note.kind == "gap":
@@ -465,10 +578,121 @@ def check(
     actions.append(export_action(run_id, len(actions), draft.export_title))
     findings, articles, limitations = _findings(state, draft, briefs)
     missing_topic = any(not any(f.topic == t for f in findings) for t in plan.topics)
+    snapshot = _snapshot(notes, briefs)
+    identity_unresolved = bool(
+        (plan.verify_identity and (not briefs or any(not b.identity_checked for b in briefs)))
+        or draft.identity_conflicts
+        or any(n.code == "identity_conflict" for n in notes)
+    )
+    if unsupported:
+        limitations.append("An unsupported listing assertion was removed.")
+    if (
+        (plan.intent == "research" or plan.topics)
+        and "valuation" in plan.topics
+        and not any(
+            n.metadata.get("field")
+            in ("market_cap", "trailing_pe", "forward_pe", "trailing_eps", "forward_eps")
+            for n in notes
+        )
+    ):
+        limitations.append("No valuation metrics could be verified.")
+    if any(
+        s.status in {"failed", "skipped"} and "watchlist_list" not in s.tool_names
+        for s in plan.steps
+    ):
+        limitations.append("Some planned research checks failed.")
+    reasons = []
+    expects_market = (
+        plan.intent in {"price", "research"}
+        or any(step.asset for step in plan.steps)
+        or any(set(step.tool_names) & set(CRYPTO + EQUITY) for step in plan.steps)
+    )
+    if expects_market and not _market(notes):
+        reasons.append("No usable market data")
+        limitations.append("No usable market data")
+    if plan.intent == "price" or plan.topics:
+        for step in plan.steps:
+            if not step.asset:
+                continue
+            crypto = "crypto_quote" in step.tool_names
+            if not quality.priced(
+                [n for n in notes if n.requested_asset == step.asset],
+                "crypto_quote" if crypto else "equity_quote",
+                "price_usd" if crypto else "price",
+            ):
+                reasons.append(f"No verified price for {step.asset}.")
+    if identity_unresolved and not snapshot:
+        if plan.verify_identity and (not briefs or any(not b.identity_checked for b in briefs)):
+            reasons.append("Stock listing unconfirmed")
+        if draft.identity_conflicts or any(n.code == "identity_conflict" for n in notes):
+            reasons.append(
+                "The ticker and issuer could not be matched. Verify the asset before relying on it."
+            )
+    if plan.intent == "discovery" and not briefs:
+        for note in notes:
+            if (
+                note.kind == "fact"
+                and not note.source.startswith("attempt:")
+                and note.source != "watchlist:list"
+                and note.claim.strip()
+                and note.tool != "search_web"
+                and note.step_id != "unplanned"
+                and (note.tool != "watchlist_list" or len(plan.steps) == 1)
+            ):
+                findings.append(
+                    Finding(
+                        topic="context",
+                        text=note.claim[:700],
+                        sources=[note.source],
+                        basis="reported",
+                    )
+                )
+    if (
+        plan.intent == "discovery"
+        and plan.save_requested
+        and not snapshot
+        and not any(
+            b.identity_checked
+            and quality.priced(
+                [n for n in notes if n.source == b.source],
+                "crypto_quote" if b.asset_type == "crypto" else "equity_quote",
+                "price_usd" if b.asset_type == "crypto" else "price",
+            )
+            for b in briefs
+        )
+    ):
+        reasons.append("No verified match with a usable quote.")
+    limitations = list(dict.fromkeys(limitations))
+    if reasons:
+        actions = [export_action(run_id, 0, "Partial research")]
+        candidates = []
+        for brief in briefs:
+            brief.disposition = "pass"
+            brief.thesis = brief.entry_criteria = None
+            brief.risks = []
+        if not findings and not _market(notes):
+            available = _evidence(notes)[1]
+            for n in notes:
+                if (
+                    n.source in available
+                    and n.claim.strip()
+                    and (
+                        not plan.company_query
+                        or plan.company_query.casefold()
+                        in f"{n.metadata.get('title', '')} {n.claim}".casefold()
+                    )
+                ):
+                    articles.append(available.pop(n.source))
+                    findings.append(
+                        Finding(topic="context", text=n.claim, sources=[n.source], basis="reported")
+                    )
+    _workflow_limits(state, draft, briefs, limitations)
     analysis = Analysis(
+        research_quality="partial" if reasons else "complete",
+        quality_reasons=list(dict.fromkeys(reasons)),
         findings=findings,
         articles=articles,
-        limitations=limitations,
+        limitations=list(dict.fromkeys(limitations)),
         summary=draft.summary,
         briefs=briefs,
         candidates=candidates,
@@ -483,7 +707,10 @@ def check(
 async def analyst(state: State, model: Any, settings: Settings, run_id: str) -> dict:
     plan = state["plan"]
     assert plan
+    if failure := _failure(state):
+        return {"analysis": failure, "error": "Insufficient evidence"}
     context = {"plan": plan.model_dump(), "evidence": _evidence(state["notes"])[0]}
+    context["deep"] = bool(state.get("deep"))
     context["research_date"] = datetime.now(UTC).date().isoformat()
     context["remaining"] = {
         "rounds": settings.max_research_rounds - state["research_rounds"],

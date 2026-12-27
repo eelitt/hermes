@@ -22,6 +22,7 @@ READ_TOOLS = frozenset(
         "equity_quote",
         "equity_profile",
         "equity_snapshot",
+        "equity_search",
         "watchlist_list",
     }
 )

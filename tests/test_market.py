@@ -282,3 +282,54 @@ async def test_news_dates_are_provider_supplied(
     server = market.create_server(settings, httpx.MockTransport(handler))
     result = await call(server, "search_web", query="launch", news=True)
     assert result["data"]["results"][0]["published_at"] == dated["published_at"]
+
+
+async def test_equity_discovery(settings: Settings, monkeypatch: pytest.MonkeyPatch):
+    import yfinance as yf
+
+    stock = dict(symbol="msft", quoteType="EQUITY", longname="Microsoft Corp", exchange="NMS")
+    search = Mock(
+        return_value=Mock(quotes=[stock, stock | {"quoteType": "ETF"}, stock | {"symbol": "!"}])
+    )
+    monkeypatch.setattr(yf, "Search", search)
+    server = market.create_server(settings)
+    assert not (await call(server, "equity_search", query=" "))["ok"] and not search.called
+    result = await call(server, "equity_search", query="Microsoft")
+    assert result["data"]["matches"] == [dict(symbol="MSFT", name="Microsoft Corp", exchange="NMS")]
+    stock["shortname"] = "Microsoft"
+    result = await call(server, "equity_search", query="Microsoft")
+    assert result["data"]["matches"][0]["short_name"] == "Microsoft"
+
+
+@pytest.mark.parametrize("news", [False, True])
+async def test_yahoo_search_backend(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, news: bool
+):
+    ddgs = Mock()
+    monkeypatch.setattr("ddgs.DDGS", ddgs)
+    search = ddgs.return_value.news if news else ddgs.return_value.text
+    search.return_value = [{"url" if news else "href": "https://example.org", "body": "Evidence"}]
+    result = await call(
+        market.create_server(settings), "search_web", query="Orbit", provider="yahoo", news=news
+    )
+    assert result["data"]["provider"] == "yahoo"
+    assert search.call_args.kwargs["backend"] == "yahoo"
+
+
+@pytest.mark.parametrize(
+    ("exc", "code"),
+    [
+        (TimeoutError(), "timeout"),
+        (RuntimeError("HTTP 202 challenge"), "access_challenge"),
+        (RuntimeError("No results found"), "empty_results"),
+        (RuntimeError("secret"), "upstream"),
+    ],
+)
+async def test_search_diagnostics(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, exc: Exception, code: str
+):
+    import ddgs
+
+    monkeypatch.setattr(ddgs, "DDGS", Mock(side_effect=exc))
+    result = await call(market.create_server(settings), "search_web", query="Orbit")
+    assert result["error"]["code"] == code and "secret" not in str(result)

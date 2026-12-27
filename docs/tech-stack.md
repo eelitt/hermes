@@ -1,6 +1,6 @@
 # Tech stack
 
-Owner: languages, libraries, and rejected options. Last updated: 2026-12-26.
+Owner: languages, libraries, and rejected options. Last updated: 2026-12-27.
 
 Implement from this file. Add a decision-log row before substituting a library.
 
@@ -37,7 +37,7 @@ Declare `fastmcp` directly even if `langchain[mcp]` already pulls it in. Server 
 - **LLM factory.** `get_chat_model()` returns a LangChain chat model. Graph code imports that function only. The provider is xAI Grok (`langchain-xai`, `ChatXAI`). A run needs `XAI_API_KEY` and `HERMES_LLM_MODEL` from `.env`. The repo does not pin a model id, and Phase 0 does not call xAI to check it. Pass `reasoning_effort` from `HERMES_LLM_REASONING_EFFORT`, whose value is `medium`. If `ChatXAI` spells that argument differently, update this sentence in the same change. Leave xAI's built-in `web_search` tool unbound. Search goes through the search MCP server. Why this beat the alternatives is in [stack-rationale.md](stack-rationale.md).
 - **Temperature.** Default `0.1` so plans and schemas stay stable.
 - **Transport.** Stdio to local server modules. Streamable HTTP is a later deployment choice, not an MVP requirement.
-- **Search.** Tavily when `TAVILY_API_KEY` is set. Otherwise DuckDuckGo through `ddgs`. The tool result names the provider that served it.
+- **Search.** The graph tries DuckDuckGo then configured Tavily or keyless Yahoo via `ddgs`. Direct tool calls default to configured Tavily or DuckDuckGo. Each attempt names its provider.
 - **Crypto.** CoinGecko's public API. On 2026-12-19, keyless calls for ping, price, markets, coin profile, and search returned HTTP 200. CoinGecko documents that keyless pool as about 5 calls a minute per IP and not for production. Send `COINGECKO_API_KEY` as the demo header when it is set. Honor HTTP 429 with the `rate_limited` error code.
 - **Equities.** `yfinance` inside `hermes.servers.market`, used only by the equity tools. No paid market-data SDK.
 - **Two databases.** `data/checkpoints.db` for LangGraph. `data/hermes.db` for the watchlist, notes, write receipts and run rows. See `data.md`.
@@ -113,3 +113,5 @@ Declare `fastmcp` directly even if `langchain[mcp]` already pulls it in. Server 
 | D31 | 2026-12-26 | Separate cited research findings from write candidates so manual review never gates reading analysis. Serve paginated watchlist reads through the existing guarded operator and domain database. Keep writes in the checkpointed actor. |
 | D32 | 2026-12-26 | Let the authenticated operator delete terminal research history through the runner. Reserve deleted IDs to prevent replay against retained saves and receipts. |
 | D33 | 2026-12-26 | Commit terminal removal and pending cleanup together so crashes cannot expose partial reports. Checkpoint the selected read budget. Compute history comparisons locally to avoid extra model calls and disclosure. |
+| D34 | 2026-12-27 | Use the installed DDGS Yahoo backend as a keyless fallback when DuckDuckGo returns no evidence. Let the researcher investigate issuer aliases while Python controls provisional market reads and evidence promotion. |
+| D35 | 2026-12-27 | Let the planner decide scope and asset. Python fills core intent, topics and tools, then fetches named-asset quote, profile, snapshot and research news before optional searches. |

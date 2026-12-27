@@ -9,6 +9,7 @@ const stopped = { planner: 'planning', researcher: 'researching', analyst: 'anal
 
 export function column(run: Run) {
   if (run.plan?.in_scope === false) return null
+  if (run.research_quality === 'insufficient_evidence') return 'failed'
   if (run.stage === 'stopped') return stopped[run.next_node ?? 'planner']
   if (run.stage === 'queued') return 'planning'
   if (run.stage === 'cancelled') return 'failed'
@@ -19,7 +20,7 @@ export function coverage(run: Run) {
   const steps = run.plan?.steps ?? []
   const done = steps.filter(s => s.status === 'done').length
   const skipped = steps.filter(s => s.status === 'skipped').length
-  return { done, skipped, total: steps.length }
+  return { done, skipped, failed: steps.filter(s => s.status === 'failed').length, total: steps.length }
 }
 
 export function liveRun(run: Run) {
@@ -94,7 +95,12 @@ export interface Progress {
   completion_tokens?: number
 }
 
-export interface Run {
+interface Quality {
+  research_quality?: 'complete' | 'partial' | 'insufficient_evidence' | null
+  quality_reasons?: string[] | null
+}
+
+export interface Run extends Quality {
   id: string
   goal: string
   status: 'running' | 'interrupted' | 'completed' | 'failed' | 'cancelled'
@@ -109,7 +115,7 @@ export interface Run {
   research_rounds: number
   plan: { steps: { id: string; objective: string; status: string; tool_names: string[] }[]; in_scope: boolean; refusal_reason: string | null } | null
   notes: { claim: string; source: string; kind: string }[]
-  analysis: { findings?: Finding[]; articles?: Article[]; limitations?: string[] | null; summary: string; briefs: Brief[]; gaps: string[]; candidates: Candidate[] } | null
+  analysis: Quality & { findings?: Finding[]; articles?: Article[]; limitations?: string[] | null; summary: string; briefs: Brief[]; gaps: string[]; candidates: Candidate[] } | null
   actions: (Proposal & { status: string; result: string | null })[]
   pending_interrupt: Proposal | null
   artifact_path: string | null

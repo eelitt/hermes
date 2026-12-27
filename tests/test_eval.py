@@ -4,7 +4,7 @@ from pathlib import Path
 
 import httpx
 import pytest
-from fakes import FakeChatModel, batch, reply
+from fakes import FakeChatModel, batch, reply, research_findings, synthetic_news
 from fastmcp import Client
 from fastmcp.client.group import ClientGroup
 from typer.testing import CliRunner
@@ -61,13 +61,32 @@ def scripted(task_id: str, *, failures: bool = False) -> FakeChatModel:
                     "entry_criteria": "Rising volume",
                 }
             )
-    script = [reply(in_scope=True, steps=steps, save_requested=save), batch(*calls)]
+    script = [
+        reply(
+            in_scope=True,
+            intent="discovery" if discovery else "research",
+            topics=[] if discovery else ["risk"],
+            steps=steps,
+            save_requested=save,
+        ),
+        *([batch(*calls)] if discovery else []),
+    ]
     if failures and discovery:
-        script.insert(0, reply(in_scope=True, steps=[]))
+        script.insert(0, reply(in_scope=True, intent="price", steps=[]))
         briefs[0]["risks"] = []
     if failures and task_id == "crypto-watch-01":
         return FakeChatModel([*script, TimeoutError("private detail")])
-    return FakeChatModel([*script, reply(summary="Research", briefs=briefs)])
+    sources = [("coingecko:" if crypto else "yahoo:") + a for a in assets]
+    return FakeChatModel(
+        [
+            *script,
+            reply(
+                summary="Research",
+                briefs=briefs,
+                findings=[] if discovery else research_findings(sources),
+            ),
+        ]
+    )
 
 
 def market_response(request: httpx.Request) -> httpx.Response:
@@ -80,6 +99,7 @@ def market_response(request: httpx.Request) -> httpx.Response:
             "id": asset,
             "symbol": asset[:3],
             "name": asset,
+            "description": {"en": "Synthetic network"},
             "market_data": {"current_price": {"usd": 42}},
         },
     )
@@ -96,9 +116,12 @@ def offline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict:
         lambda symbol: {
             "symbol": symbol,
             "shortName": symbol,
+            "longBusinessSummary": "Synthetic company",
+            "trailingPE": 10,
             "currentPrice": 10,
         },
     )
+    monkeypatch.setattr(market.MarketClient, "search", lambda *_: synthetic_news())
     traces = {}
 
     async def fake_run(settings: Settings, thread_id: str, **kwargs):

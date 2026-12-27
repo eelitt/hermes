@@ -1,7 +1,7 @@
 """Fixed synthetic benchmark inputs. Never open market connections."""
 
 import json
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import cast
 
 from fastmcp import FastMCP
@@ -11,7 +11,7 @@ from hermes.graph.nodes.evidence import project
 from hermes.graph.state import Plan, State
 
 VERSION = "1"
-FIXTURES = "1"
+FIXTURES = "2"
 SCORING = "1"
 COINS = {
     "bitcoin": ("BTC", "Bitcoin", 42000),
@@ -152,6 +152,24 @@ def coin_data(asset: str, quote: bool) -> dict:
 def market() -> FastMCP:
     server = FastMCP("FixedMarket")
     missing = {"ok": False, "error": {"code": "not_found", "message": "Unknown fixture asset"}}
+
+    @server.tool
+    def search_web(query: str, news: bool = False) -> dict:
+        """Retrieve a synthetic update."""
+        return dict(
+            ok=True,
+            data=dict(
+                provider="ddgs",
+                results=[
+                    dict(
+                        title="Update",
+                        url="https://example.org/update",
+                        snippet="Scheduled update",
+                        published_at=datetime.now(UTC).date().isoformat() + "T00:00:00Z",
+                    )
+                ],
+            ),
+        )
 
     @server.tool
     def crypto_search(query: str) -> dict:

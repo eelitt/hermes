@@ -7,6 +7,7 @@ from email.utils import parsedate_to_datetime
 from functools import wraps
 from threading import Lock
 from time import monotonic
+from typing import Literal
 
 import httpx
 from fastmcp import FastMCP
@@ -83,11 +84,17 @@ class MarketClient:
                 transport=self.transport, timeout=self.settings.tool_timeout_seconds
             ) as client:
                 response = client.request(method, url, **kwargs)
+            if response.status_code in (202, 403) and re.search(
+                "captcha|challenge|anomaly", response.text, re.I
+            ):
+                raise ProviderError("access_challenge")
             response.raise_for_status()
             return _object(response.json())
         except httpx.HTTPStatusError as exc:
             code = {404: "not_found", 429: "rate_limited"}.get(exc.response.status_code, "upstream")
             raise ProviderError(code) from exc
+        except httpx.TimeoutException as exc:
+            raise ProviderError("timeout") from exc
         except (httpx.HTTPError, ValueError) as exc:
             raise ProviderError from exc
 
@@ -104,8 +111,12 @@ class MarketClient:
             _, data, as_of = self.cache[url]
             return data, as_of
 
-    def search(self, query: str, limit: int, news: bool = False) -> dict:
-        if key := self.settings.tavily_api_key:
+    def search(
+        self, query: str, limit: int, news: bool = False, provider: str | None = None
+    ) -> dict:
+        if provider == "tavily" and not self.settings.tavily_api_key:
+            raise ProviderError("invalid_input")
+        if provider in (None, "tavily") and (key := self.settings.tavily_api_key):
             provider = "tavily"
             payload = self.request(
                 "POST",
@@ -123,17 +134,18 @@ class MarketClient:
             from ddgs import DDGS
             from ddgs.exceptions import RatelimitException
 
-            provider = "ddgs"
+            provider = provider or "ddgs"
+            backend = "yahoo" if provider == "yahoo" else "duckduckgo"
             try:
                 results = (
-                    DDGS().news(query, backend="duckduckgo", timelimit="m", max_results=limit)
+                    DDGS().news(query, backend=backend, timelimit="m", max_results=limit)
                     if news
-                    else DDGS().text(query, backend="duckduckgo", max_results=limit)
+                    else DDGS().text(query, backend=backend, max_results=limit)
                 )
             except RatelimitException as exc:
                 raise ProviderError("rate_limited") from exc
             except Exception as exc:
-                raise ProviderError from exc
+                raise _failure(exc) from exc
             rows = _rows(results)
             url_key, snippet_key = ("url" if news else "href"), "body"
         return {
@@ -166,6 +178,23 @@ def _identity(coin: dict) -> dict:
     }
 
 
+def _failure(exc: Exception) -> ProviderError:
+    message = str(exc).casefold()
+    if (
+        isinstance(exc, TimeoutError)
+        or "timeout" in type(exc).__name__.lower()
+        or "timed out" in message
+    ):
+        return ProviderError("timeout")
+    if any(s in message for s in ("captcha", "challenge", "anomaly.js", "202 accepted")):
+        return ProviderError("access_challenge")
+    if "no results" in message:
+        return ProviderError("empty_results")
+    if "ratelimit" in type(exc).__name__.lower() or "429" in message:
+        return ProviderError("rate_limited")
+    return ProviderError()
+
+
 def _equity(symbol: str) -> dict:
     import yfinance as yf
     from yfinance.exceptions import YFRateLimitError
@@ -175,7 +204,7 @@ def _equity(symbol: str) -> dict:
     except YFRateLimitError as exc:
         raise ProviderError("rate_limited") from exc
     except Exception as exc:
-        raise ProviderError from exc
+        raise _failure(exc) from exc
     returned = _text(_object(info).get("symbol"))
     if not returned or not SYMBOL.fullmatch(returned.upper()):
         raise ProviderError
@@ -194,7 +223,10 @@ def _read(fn):
             if not SYMBOL.fullmatch(kwargs["symbol"]):
                 return error("invalid_input", "Invalid equity symbol")
         try:
-            return {"ok": True, "data": fn(**kwargs)}
+            data = fn(**kwargs)
+            if data.get("matches") == [] or data.get("results") == []:
+                raise ProviderError("empty_results")
+            return {"ok": True, "data": data}
         except ProviderError as exc:
             return error(exc.code, f"{fn.__name__} failed: {exc.code}")
 
@@ -207,9 +239,42 @@ def create_server(settings: Settings, transport: httpx.BaseTransport | None = No
 
     @mcp.tool(annotations=READ)
     @_read
-    def search_web(query: str, max_results: int = 5, news: bool = False) -> dict:
-        """Find web sources using Tavily or DuckDuckGo."""
-        return client.search(query, min(8, max(1, max_results)), news)
+    def search_web(
+        query: str,
+        max_results: int = 5,
+        news: bool = False,
+        provider: Literal["ddgs", "tavily", "yahoo"] | None = None,
+    ) -> dict:
+        """Find web sources using Tavily, DuckDuckGo or Yahoo."""
+        return client.search(query, min(8, max(1, max_results)), news, provider)
+
+    @mcp.tool(annotations=READ)
+    @_read
+    def equity_search(query: str) -> dict:
+        """Discover Yahoo Finance equity candidates by public issuer name or ticker."""
+        import yfinance as yf
+
+        try:
+            rows = yf.Search(
+                query,
+                max_results=10,
+                news_count=0,
+                timeout=math.ceil(settings.tool_timeout_seconds),
+            ).quotes
+        except Exception as exc:
+            raise _failure(exc) from exc
+        matches = []
+        for row in _rows(rows)[:10]:
+            symbol = (_text(row.get("symbol")) or "").upper()
+            name = _text(row.get("longname")) or _text(row.get("shortname"))
+            exchange = _text(row.get("exchange")) or _text(row.get("exchDisp"))
+            if row.get("quoteType") == "EQUITY" and SYMBOL.fullmatch(symbol) and name and exchange:
+                match = dict(symbol=symbol, name=name[:200], exchange=exchange[:80])
+                short = _text(row.get("shortname"))
+                if short and short != name:
+                    match["short_name"] = short[:200]
+                matches.append(match)
+        return {"matches": matches}
 
     @mcp.tool(annotations=READ)
     @_read

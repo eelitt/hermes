@@ -120,7 +120,12 @@ async def actor(state: State, writes: dict[str, BaseTool], timeout: float, run_i
     index = state["action_index"]
     record = state["actions"][index].model_copy(deep=True)
     if phase == "decide":
-        return _decide(record, state.get("auto_approve", False))
+        analysis = state["analysis"]
+        return _decide(
+            record,
+            state.get("auto_approve", False)
+            and bool(analysis and analysis.research_quality != "partial"),
+        )
     if phase == "execute":
         return await _execute(record, writes[record.tool_name], timeout)
     return {"action_index": index + 1, "actor_step": "prepare"}

@@ -81,7 +81,8 @@ async def structured[T: BaseModel](
                     check(result)
                 return result
             except (ValueError, OutputParserException) as exc:
-                failure = f"Invalid {schema.__name__}: {validation_code(exc)}"
+                name = schema.model_config.get("title") or schema.__name__
+                failure = f"Invalid {name}: {validation_code(exc)}"
                 call["schema_error"] = failure
                 messages = [
                     *messages,

@@ -189,6 +189,9 @@ def _snapshot(trace: Trace, values: dict) -> None:
     ):
         if key in values:
             trace.data[key] = to_jsonable_python(values[key])
+    if analysis := trace.data.get("analysis"):
+        for field in ("research_quality", "quality_reasons"):
+            trace.data[field] = analysis.get(field)
 
 
 def _reconcile(trace: Trace, snapshot: Any) -> dict | None:
@@ -529,7 +532,7 @@ async def run(
                         if decision is not None:
                             approved = decision["approved"]
                             decision = None
-                        elif yes:
+                        elif yes and data.get("research_quality") != "partial":
                             approved = True
                         elif ask:
                             approved = ask(pending)
@@ -538,7 +541,12 @@ async def run(
                         answer = {"action_id": pending["action_id"], "approved": approved}
                         _decision(pending, answer)
                         trace.event("approval.resumed", tool_name=pending["tool_name"], **answer)
-                        command = Command(resume={**answer, "auto_approve": yes})
+                        command = Command(
+                            resume={
+                                **answer,
+                                "auto_approve": yes and data.get("research_quality") != "partial",
+                            }
+                        )
                     data.update(status="running", pending=None, error=None)
                     trace.save()
                     _update_row(root, data)

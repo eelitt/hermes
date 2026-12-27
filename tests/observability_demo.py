@@ -22,13 +22,12 @@ from hermes.tracing import atomic_json
 
 
 async def seed(settings: Settings, *, comparisons: bool = False) -> dict:
-    plan, research, result = list(scripted().script)
+    plan, result = list(scripted().script)
     script = cast(
         list[AIMessage],
         [
             reply(in_scope=True, steps=[]),
             plan,
-            research,
             batch(),
             reply(summary="Missing quote", briefs=[], needs_more_research=True),
             batch(("crypto_quote", {"coin_id": "bitcoin"})),
@@ -66,7 +65,7 @@ async def seed(settings: Settings, *, comparisons: bool = False) -> dict:
         trace = await run(
             settings,
             "demo",
-            goal="Research Bitcoin and save a watch.",
+            goal="Check the Bitcoin quote and save a watch.",
             model=FakeChatModel(script),
             tools=reads,
             ask=lambda _: True,

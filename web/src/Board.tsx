@@ -41,7 +41,7 @@ function BoardCard({
     }}>
     <Icon name="insert"/>
     <span className={`status ${row.stage}`}>
-      {row.stage === 'queued' ? `Queued · #${row.queue_position}` : developer ? labels[row.stage] : statusText(row)}
+      {row.stage === 'queued' ? `Queued · #${row.queue_position}` : developer && !row.research_quality ? labels[row.stage] : statusText(row)}
     </span>
     <span className="goal">{row.goal}</span>
     {live && <small>{activity(progress, row)}</small>}

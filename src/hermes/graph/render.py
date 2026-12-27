@@ -79,6 +79,11 @@ def render_export(title: str, goal: str, analysis: Analysis, actions: list[Actio
     return "\n".join(
         [
             f"# {title}",
+            *(
+                ["", "**Partial research**", *[f"- {r}" for r in analysis.quality_reasons]]
+                if analysis.research_quality == "partial"
+                else []
+            ),
             "",
             "## Goal",
             goal,

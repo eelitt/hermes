@@ -27,6 +27,7 @@ import os
 from hermes.config import load_settings
 
 settings = load_settings()
+assert settings.max_tool_calls == 8 and settings.deep_max_tool_calls == 20
 assert not settings.xai_api_key and not settings.llm_model
 assert os.environ["LANGGRAPH_STRICT_MSGPACK"] == "true"
 

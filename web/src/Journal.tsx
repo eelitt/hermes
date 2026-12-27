@@ -235,9 +235,13 @@ function Reader({ run, analysis, pairs, selectBaseline, close }: Props & { close
     analysis.findings?.some(f => f.topic === topic)
   ).map(topic => ({ topic, title: topics[topic], body: <Findings analysis={analysis} topic={topic}/> }))
   const count = briefs.reduce((n, asset) => n + asset.facts.length, 0)
+  const snapshot = count > 0
+  const partialLead = run.research_quality === 'partial' && !snapshot
   const chapters = [
     { title: 'Executive summary', body: <>
-      <div className="journal-label">Analyst interpretation</div>
+      <div className="journal-label">{partialLead ? 'Partial research' : 'Analyst interpretation'}</div>
+      {partialLead && <ul>{run.quality_reasons?.map(reason => <li key={reason}>{reason}</li>)}</ul>}
+      {run.research_quality === 'partial' && snapshot && <p>Some requested coverage is incomplete. The summary and market overview remain usable; remaining gaps are listed as limitations.</p>}
       <p className="journal-lead">{analysis.summary}</p>
       {run.started_at && <small>Research as of {run.started_at.slice(0,10)}. Event dates reflect what was known then.</small>}
       <small>Model-generated analysis. Numerical claims in the commentary are not independently checked.</small>
@@ -321,7 +325,7 @@ function Reader({ run, analysis, pairs, selectBaseline, close }: Props & { close
         </g>
       </svg>
       <div className="journal-heading">
-        <div className="journal-label">Hermes &nbsp; / &nbsp; Field journal</div>
+        <div className="journal-label">Hermes &nbsp; / &nbsp; {partialLead ? 'Partial research' : 'Field journal'}</div>
         <h1 id="journal-title">{run.goal}</h1>
         <span>{briefs.length} asset{briefs.length === 1 ? '' : 's'} &nbsp; · &nbsp; {count} observation{count === 1 ? '' : 's'} &nbsp; · &nbsp; {gaps.length} gap{gaps.length === 1 ? '' : 's'}</span>
       </div>
@@ -345,7 +349,7 @@ export function Journal(props: Props) {
   const [open, setOpen] = useState(false)
   return <>
     <div className="journal-invite row">
-      <div><div className="journal-label">Field journal</div><h2>Research report</h2>{props.run.pending_interrupt && <span>Analysis ready · Awaiting your review</span>}</div>
+      <div><div className="journal-label">Field journal</div><h2>{props.run.research_quality === 'partial' && !props.analysis.briefs.some(asset => asset.facts.length) ? 'Partial report' : 'Research report'}</h2>{props.run.pending_interrupt && <span>Analysis ready · Awaiting your review</span>}</div>
       <button onClick={() => setOpen(true)} aria-haspopup="dialog">Read full report ↗</button>
     </div>
     {open && createPortal(<Reader {...props} close={() => setOpen(false)}/>, document.body)}

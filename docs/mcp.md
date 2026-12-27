@@ -1,6 +1,6 @@
 # MCP tools
 
-Owner: server process model and tool contracts. Last updated: 2026-12-26.
+Owner: server process model and tool contracts. Last updated: 2026-12-27.
 
 ## Process model
 
@@ -45,6 +45,7 @@ READ_TOOLS = frozenset({
     "crypto_search",
     "crypto_quote",
     "crypto_profile",
+    "equity_search",
     "equity_quote",
     "equity_profile",
     "equity_snapshot",
@@ -73,7 +74,7 @@ Owned tools return this shape and catch upstream failures inside the tool. Reser
 {"ok": false, "error": {"code": "not_found", "message": "..."}}
 ```
 
-Error codes: `invalid_input`, `not_found`, `rate_limited`, `upstream`, `ticker_conflict` (local watchlist only).
+Error codes: `invalid_input`, `not_found`, `rate_limited`, `timeout`, `empty_results`, `access_challenge`, `upstream`, `ticker_conflict` (local watchlist only).
 
 Truncate long text in the server. Search snippets are at most 500 characters. Coin descriptions stored in `data` are at most 1200 characters. Queries are at most 500 characters.
 
@@ -83,14 +84,14 @@ Module `hermes.servers.market`. Read-only. A tool on this server that opens `her
 
 ### `search_web`
 
-`search_web(query: str, max_results: int = 5, news: bool = False) -> data`
+`search_web(query: str, max_results: int = 5, news: bool = False, provider: Literal["ddgs", "tavily", "yahoo"] | None = None) -> data`
 
 | Field | Type |
 | --- | --- |
-| `provider` | `"tavily"` or `"ddgs"` |
+| `provider` | `"tavily"`, `"ddgs"` (DuckDuckGo) or `"yahoo"` (Yahoo via DDGS) |
 | `results` | list of `{title, url, snippet}` with optional `published_at` (UTC ISO timestamp) |
 
-`news=true` selects the provider’s news search for the past month. Preserve a parseable publication timestamp from the provider. Never use retrieval time as publication time. `max_results` is clamped to 1..8. Use Tavily when `TAVILY_API_KEY` is present, otherwise `ddgs`. `search_web` does not fetch arbitrary URLs.
+`news=true` selects the provider’s news search for the past month. Preserve a parseable publication timestamp from the provider. Never use retrieval time as publication time. `max_results` is clamped to 1..8. Direct calls default to Tavily when configured and DDGS otherwise. The graph selects DuckDuckGo first and charges a separate read for configured Tavily or keyless Yahoo fallback. Explicit Tavily without a key returns `invalid_input`. Classify observable challenge responses separately. A wrapper reporting only no results yields `empty_results`. Never include raw provider errors in the envelope. `search_web` does not fetch arbitrary URLs.
 
 ### Crypto tools
 
@@ -112,6 +113,8 @@ CoinGecko. Cache identical GETs in memory for 60 seconds per process. Quote and 
 Validate `coin_id` as `^[a-z0-9-]{1,80}$` before calling the network.
 
 ### Equity tools
+
+`equity_search(query: str)` is a read-only Yahoo Finance search. Return `matches` containing up to ten equities with uppercase `symbol`, issuer `name`, distinct `short_name` when available and `exchange`. Exclude other instruments, malformed symbols and incomplete rows. Empty candidate lists from either market search and empty web searches return `empty_results`. A candidate alone cannot establish a listing or authorize a write.
 
 `yfinance` is imported only for these tools.
 
@@ -183,7 +186,7 @@ from fastmcp import FastMCP
 mcp = FastMCP("HermesMarket")
 
 @mcp.tool
-def search_web(query: str, max_results: int = 5, news: bool = False) -> dict:
+def search_web(query: str, max_results: int = 5, news: bool = False, provider: Literal["ddgs", "tavily", "yahoo"] | None = None) -> dict:
     ...
 
 def main() -> None:

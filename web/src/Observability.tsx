@@ -7,9 +7,9 @@ type Usage = {prompt_tokens?: number|null; completion_tokens?: number|null}
 type Span = Usage & {
   id: string; sequence?: number; parent_id?: string; model_id?: string; kind: string; name: string
   started_at?: string; duration_ms?: number; status: string; cost?: Cost; cost_ticks?: number
-  retry?: boolean; attempt?: number; research_round?: number; phase?: string; mode?: string
+  provider?: string; error_code?: string; retry?: boolean; attempt?: number; research_round?: number; phase?: string; mode?: string
 }
-type Summary = { id: string; model: string; started_at?: string; status: string; cost: Cost; usage: Usage; active_ms?: number; known_active_ms?:number; timing_incomplete?:boolean; history_incomplete?:boolean; elapsed_ms?: number; legacy: boolean; rounds?: number }
+type Summary = { research_quality?: string | null; id: string; model: string; started_at?: string; status: string; cost: Cost; usage: Usage; active_ms?: number; known_active_ms?:number; timing_incomplete?:boolean; history_incomplete?:boolean; elapsed_ms?: number; legacy: boolean; rounds?: number }
 type Trace = Summary & {spans: Span[]; trace_id?: string}
 type Distribution = {n:number; median:number|null; p95:number|null; mean:number|null}
 type Group = Cost & Usage & {name:string}
@@ -60,11 +60,11 @@ function Charges({cost,usage}:{cost:Cost;usage:Usage}) {
     <span>Input / output tokens<b>{tokens(usage)}</b>{cost.usage_incomplete && 'Partial usage'}</span>
   </div>
 }
-const failed = (s:Span) => ['failed','schema','timeout','upstream','uncertain','cancelled','interrupted'].includes(s.status)
+
 const title = (s:Span) => [
   s.kind==='model' ? 'Model call' : s.kind==='approval' ? 'Approval · '+s.name : s.name,
   s.phase, s.kind==='node' && s.research_round && 'Round '+s.research_round,
-  s.retry && 'Retry',s.mode
+  s.kind==='tool' && s.provider, s.error_code, s.retry && 'Retry',s.mode
 ].filter(Boolean).join(' · ')
 
 export function LiveTrace({url,progress,run}:{url:string;progress:unknown;run:Run}) {
@@ -77,6 +77,15 @@ function Timeline({trace}:{trace:Trace}) {
   const [selected,select] = useState('')
   const {spans,cost} = trace
   const byId = new Map(spans.map(s => [s.id,s]))
+  function status(s: Span) {
+    if (s.status === 'interrupted') return 'Approval pause'
+    const node = s.kind === 'model' ? byId.get(s.parent_id ?? '') : s
+    if (s.status === 'schema' && node && spans.some(later =>
+      later.kind === 'node' && later.name === node.name && later.retry &&
+      later.status === 'ok' && spans.indexOf(later) > spans.indexOf(node))) return 'Recovered'
+    return s.status
+  }
+  const failed = (s:Span) => ['failed','schema','timeout','upstream','uncertain','cancelled'].includes(status(s))
   const focus = byId.get(selected)
   const related = focus?.model_id && byId.get(focus.model_id)
   const dates = spans.filter(s=>s.started_at).map(s=>Date.parse(s.started_at!))
@@ -94,7 +103,7 @@ function Timeline({trace}:{trace:Trace}) {
           <button onClick={()=>select(s.id)} aria-pressed={selected===s.id}>{title(s)}</button>
         </div>
         <div className="track">{s.started_at && <i style={{left:offset(s)*100/width+'%',width:(s.duration_ms||0)*100/width+'%'}}/>}</div>
-        <span>{s.status}</span><span>{ms(s.duration_ms)}</span><span>{money(s.cost?.known_ticks ?? s.cost_ticks)}</span>
+        <span>{status(s)}</span><span>{ms(s.duration_ms)}</span><span>{money(s.cost?.known_ticks ?? s.cost_ticks)}</span>
       </div>
       {!closed && children.map(c=>render(c,depth+1))}
     </div>
@@ -102,6 +111,8 @@ function Timeline({trace}:{trace:Trace}) {
   const visible = spans.filter(s => !filter ? !s.parent_id : filter==='errors' ? failed(s) : filter==='retry' ? s.retry : s.kind===filter)
   return <section className="inspector">
     <h2>Execution trace</h2>
+    {trace.research_quality === 'insufficient_evidence' && <p role="alert">Research failed because there was insufficient evidence.</p>}
+    {trace.research_quality === 'partial' && <p>Partial research. Manual export only.</p>}
     {trace.history_incomplete && <p role="status">Incomplete history. Only recovered totals and available calls are shown.</p>}
     <p>{active(trace)} active · {ms(trace.elapsed_ms)} elapsed · {cost.model_calls} model calls · {cost.calls-cost.model_calls} tools</p>
     {trace.trace_id && <small>OTLP trace · {trace.trace_id}</small>}

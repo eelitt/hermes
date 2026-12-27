@@ -1,6 +1,6 @@
 # Operator UI
 
-Owner: the Phase 7 localhost page and its HTTP contract. Last updated: 2026-12-26.
+Owner: the Phase 7 localhost page and its HTTP contract. Last updated: 2026-12-27.
 
 Implement this document in Phase 7, after Phase 6's exit criteria. Earlier phases do not add `web/`, `hermes.api`, or these routes. Process lock, startup reconciliation, and the single executing run are in `architecture.md`. Run status strings are in `data.md`. Progress-event emission is in `graph.md`.
 
@@ -27,7 +27,7 @@ In Animated mode the WebGL sky transitions between night and daylight over 1.5 s
 
 Detail lighting follows the selected run. Board prioritizes approvals, executing work and then the queue. Use neutral lighting while disconnected or viewing dashboards. Increase illumination from queued through planning and research, add a moving light during analysis, warm the horizon during approval, settle to teal on completion and subdue failed or stopped runs. Stage changes blend independently of theme changes. Keep status text authoritative.
 
-The floating header centers page navigation with a glowing indicator beneath the active label. Both New research buttons share a borderless glass surface and star icon. Start research uses a filled gradient. Its Settings menu switches **Researcher** and **Developer**. The choice is stored in `localStorage` as `hermes.ui.mode` and defaults to Researcher. Persist `researcher` or `developer`, migrating legacy `normal` to `researcher` and `admin` to `developer`. Unknown values use Researcher. Switching views preserves the selected run and pending approval. This preference stays in the browser and has no effect on authorization or the Researcher node in the graph. Developer detail shows `plan.steps`, `research_rounds`, `notes` (`claim`, `source`, `kind`), `analysis` (`summary`, `briefs`, `gaps`, `candidates`), `llm`, estimate against `usage`, `checker`, `actions`, `pending_interrupt`, and the latest `progress` event until the next `snapshot`. Researcher detail uses the same snapshot and progress stream, but shows plain-language status, activity, results, approvals and the report. It still shows the frozen approval arguments as readable fields. Keep routine pass decisions and raw gaps in Developer diagnostics. Board cards show status, goal and queue position or activity. The entire card opens Detail. Reveal the arrow on hover or keyboard focus and keep it visible on touch devices. Keep Review and recovery actions visible. Empty columns use a dash with an accessible label. Use actual done and skipped counts for research coverage and an indeterminate indicator for unmeasured execution. Raw tool payloads and logs stay off the page. Developer can inspect the sanitized projections below.
+The floating header centers page navigation with a glowing indicator beneath the active label. Both New research buttons share a borderless glass surface and star icon. Start research uses a filled gradient. Its Settings menu switches **Researcher** and **Developer**. The choice is stored in `localStorage` as `hermes.ui.mode` and defaults to Researcher. Persist `researcher` or `developer`, migrating legacy `normal` to `researcher` and `admin` to `developer`. Unknown values use Researcher. Switching views preserves the selected run and pending approval. This preference stays in the browser and has no effect on authorization or the Researcher node in the graph. Developer detail shows `plan.steps`, `research_rounds`, `notes` (`claim`, `source`, `kind`), `analysis` (`summary`, `briefs`, `gaps`, `candidates`), `llm`, estimate against `usage`, `checker`, `actions`, `pending_interrupt`, and the latest `progress` event until the next `snapshot`. Researcher detail uses the same snapshot and progress stream, but shows plain-language status, activity, results, approvals and the report. It still shows the frozen approval arguments as readable fields. Keep routine pass decisions and raw gaps in Developer diagnostics. Board cards show status, goal and queue position or activity. The entire card opens Detail. Reveal the arrow on hover or keyboard focus and keep it visible on touch devices. Keep Review and recovery actions visible. Empty columns use a dash with an accessible label. Use actual done, failed and skipped counts for research coverage and an indeterminate indicator for unmeasured execution. Raw tool payloads and logs stay off the page. Developer can inspect the sanitized projections below.
 
 Render `goal`, notes, summaries, and export markdown as text. Do not parse them as HTML.
 
@@ -35,7 +35,7 @@ Render `goal`, notes, summaries, and export markdown as text. Do not parse them 
 
 Lead the overview with **At a glance** and put it after the executive summary in the journal, including web-only findings. Avoid repeating a profile already covered there. Both modes offer **Delete research** for completed, failed or cancelled runs. Confirm the selected goal and explain retained saves before posting.
 
-Keep the overview concise with essential facts, main tradeoff, comparison highlights, nearest event, two catalysts and two risks, evidence labels and limitations. The journal adds full arguments, signals, scheduled and estimated events, recent developments, evidence and actions.
+Keep the overview concise with essential facts, main tradeoff, comparison highlights, nearest event when present, two catalysts and two risks, evidence labels and limitations. The journal adds recent developments, catalysts, risks, what to watch, and, when the analysis includes them, bull and bear arguments plus scheduled and estimated events, then evidence and actions.
 
 Compare each asset locally with the latest completed compatible report finished by run creation. Allow older choices shared between the overview and journal. Require matching CoinGecko IDs or checked equity symbols and issuer names. Exclude ambiguous identities. Show both dated values for matching fields with compatible units and known currencies. Use percentage points for rates, differences for multiples and relative changes for prices, capitalization and volume. Show previous and current arguments side by side. Recompute options after deletion without model calls.
 
@@ -89,6 +89,8 @@ Derive `stage` from `runs.status`, the queue, and the checkpoint. Do not store `
 
 ## Snapshot
 
+Show **Research unsuccessful** in place of the report for insufficient evidence. Include the deterministic explanation, quality reasons, save outcome, Retry research and View diagnostics. Retry prefills the goal and depth with auto-approval off. When a partial report has a market overview, lead with the summary and snapshot and list remaining gaps as limitations. Label partial reports that lack a market overview in detail and the journal, show gaps before approval and allow manual export only. Historical snapshots without grades remain readable. Suppress unsupported conclusions in evidence-free historical search failures and keep the original export accessible. Never change frozen pending decisions.
+
 `GET /runs/{id}` and every successful `POST` except deletion return one snapshot. `GET /runs` returns a JSON array of snapshots. A snapshot is structured run state. It does not include checkpoint bytes, environment variables, or a path the client may choose.
 
 | Field | Type |
@@ -105,6 +107,8 @@ Derive `stage` from `runs.status`, the queue, and the checkpoint. Do not store `
 | `plan` | `Plan` from `graph.md`, or null |
 | `notes` | array of `ResearchNote` |
 | `analysis` | `Analysis` from `graph.md`, or null |
+| `research_quality` | `complete`, `partial`, `insufficient_evidence` or null |
+| `quality_reasons` | array of strings or null |
 | `actions` | array of `ActionRecord` |
 | `pending_interrupt` | `{action_id, tool_name, arguments, reason}` or null |
 | `artifact_path` | string or null |
@@ -304,6 +308,8 @@ Each connection starts with a snapshot and closes after a snapshot with null `qu
 ```
 
 ## Phase 8 Developer views
+
+Label successful schema retries as recovered and expected interrupts as approval pauses. Exclude both from Issues. Show research failure separately from workflow status and show provider channels and sanitized error codes on tool spans.
 
 | GET route | Result |
 | --- | --- |

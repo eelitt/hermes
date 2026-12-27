@@ -75,17 +75,17 @@ export function Activity({ rows, current, open, board, connected }: {
 }
 
 export function Timeline({ run, progress }: { run: Run; progress: Progress | null }) {
-  const { done, skipped, total } = coverage(run)
+  const { done, skipped, failed, total } = coverage(run)
   const { plan, stage, actions } = run
   const content = <>
     <p role="status">{stage === 'queued' ? statusText(run) : activity(progress, run)}</p>
     <ol className="timeline">
       <li data-current={stage === 'planning'} data-ready={!!plan}><b>Planning</b> · {plan ? 'Plan received' : stage === 'planning' ? 'In progress' : 'No plan recorded'}</li>
-      {!!total && <li data-current={stage === 'researching'} data-ready={done + skipped === total}><b>Gathering evidence</b> · {done} done, {skipped} skipped of {total}
+      {!!total && <li data-current={stage === 'researching'} data-ready={done + skipped === total}><b>Gathering evidence</b> · {done} done, {failed} failed, {skipped} skipped of {total}
         {run.research_rounds > 0 && <small> · Round {run.research_rounds}</small>}
         {plan?.steps.map(step => <div key={step.id}>{step.objective} <small>· {step.status}</small></div>)}
       </li>}
-      <li data-current={stage === 'analyzing'} data-ready={!!run.analysis}><b>Analysis</b> · {run.analysis ? 'Findings available' : stage === 'analyzing' ? 'In progress' : 'No findings yet'}</li>
+      <li data-current={stage === 'analyzing'} data-ready={!!run.analysis && run.research_quality !== 'insufficient_evidence'}><b>Analysis</b> · {run.research_quality === 'insufficient_evidence' ? 'Insufficient evidence' : run.analysis ? 'Findings available' : stage === 'analyzing' ? 'In progress' : 'No findings yet'}</li>
       {!!actions.length && <li data-current={stage === 'awaiting_approval'} data-ready={actions.every(a => ['completed','failed','rejected'].includes(a.status))}><b>Proposed actions</b>
         {actions.map(a => <div key={a.action_id}>{a.tool_name === 'watchlist_add' ? 'Watchlist save' : a.tool_name === 'note_save' ? 'Note save' : 'Markdown export'} · {a.status}</div>)}
       </li>}
